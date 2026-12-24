@@ -99,10 +99,11 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
   "Maximize compatibility", not the single layers; Lab colours and 32-bit channels are not supported.
 - Embedded images can be PNG, JPEG or GIF with up to 8192 pixels on a side. The alternative text is shown until
   an image is ready, and in place of an image that cannot be shown.
-- Markdown with more than 500,000 blocks and table cells is shown as source.
+- Markdown with more than 500,000 blocks and table cells, or with nothing to show, is shown as source. So are
+  tables with more than 16,384 columns.
 - Images can have up to 100 million pixels and 256 MB, for a thumbnail 64 MB.
 - Programs: a digital signature is mentioned, but not verified. Up to 10,000 imported and 10,000 exported
-  functions are listed.
+  functions are listed. At most 16 MB of a program are read; a note says if something is missing because of that.
 - Of a binary file, the first megabyte is shown.
 - `.ts` is also a video format. Video files get a short notice instead of a preview.
 

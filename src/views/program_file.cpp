@@ -130,6 +130,9 @@ public:
         return result;
     }
 
+    // True if something was asked for after the last page that may be read.
+    [[nodiscard]] bool is_exhausted() const noexcept { return is_exhausted_; }
+
 private:
     static constexpr std::size_t page_size = 64 * 1024;
 
@@ -139,6 +142,7 @@ private:
             return found->second;
         }
         if (pages_.size() >= ProgramFile::max_read / page_size) {
+            is_exhausted_ = true;
             return nothing_;
         }
         std::vector<std::byte> page(page_size);
@@ -147,6 +151,7 @@ private:
     }
 
     ByteSource* source_;
+    bool is_exhausted_ = false;
     std::map<std::uint64_t, std::vector<std::byte>> pages_;
     const std::vector<std::byte> nothing_;
 };
@@ -324,6 +329,7 @@ public:
         read_imports();
         read_delayed_imports();
         read_exports();
+        program_.is_incomplete = file_.is_exhausted();
         return std::move(program_);
     }
 

@@ -89,6 +89,46 @@ void test_programs()
     }
 }
 
+// The names of the imported functions are so far apart that not all of them may be read.
+void test_scattered_program()
+{
+    std::string bytes = program_bytes(true);
+    const auto number_at = [&bytes](std::size_t offset) {
+        DWORD value = 0;
+        std::memcpy(&value, bytes.data() + offset, sizeof(value));
+        return value;
+    };
+    const auto put = [&bytes](std::size_t offset, std::uint64_t value, std::size_t size) {
+        std::memcpy(bytes.data() + offset, &value, size);
+    };
+    constexpr std::size_t count = 300;
+    constexpr std::size_t distance = 64 * 1024;
+    const std::size_t section = bytes.find(".all");
+    REQUIRE(section != std::string::npos);
+    const DWORD address = number_at(section + 12);
+    const DWORD place = number_at(section + 20);
+    const std::size_t directory = number_at(0x3C) + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) +
+                                  offsetof(IMAGE_OPTIONAL_HEADER64, DataDirectory) + sizeof(IMAGE_DATA_DIRECTORY);
+    const std::size_t library = number_at(directory) - address + place;
+    const std::size_t list = bytes.size();
+    bytes.resize(list + (count + 1) * distance);
+    put(section + 8, bytes.size() - place, sizeof(DWORD));
+    put(section + 16, bytes.size() - place, sizeof(DWORD));
+    put(library, list - place + address, sizeof(DWORD));
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t name = list + (i + 1) * distance;
+        put(list + i * sizeof(std::uint64_t), name - place + address, sizeof(std::uint64_t));
+        bytes.replace(name + sizeof(WORD), 3, "run");
+    }
+    const auto program = program_of(bytes);
+    REQUIRE(program.has_value() && !program->imports.empty());
+    CHECK(program->imports[0].functions.size() == count);
+    CHECK(program->imports[0].functions.front() == L"run" && program->imports[0].functions.back().empty());
+    CHECK(program->is_incomplete);
+    CHECK(preview_of(L"a.exe", bytes).view->text().find(L"too large") != std::wstring::npos);
+    CHECK(!program_of(program_bytes(true))->is_incomplete);
+}
+
 void test_recognition()
 {
     const auto format_of = [](std::wstring_view name, const std::string& bytes) {
@@ -153,6 +193,7 @@ void test_damaged_programs()
 void run_program_tests()
 {
     test_programs();
+    test_scattered_program();
     test_recognition();
     test_damaged_programs();
 }

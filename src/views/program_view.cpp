@@ -176,6 +176,9 @@ std::unique_ptr<DocumentView> make_program_view(const ProgramFile& program, std:
     if (!program.title.empty()) {
         report.add_heading(1, program.title);
     }
+    if (program.is_incomplete) {
+        report.add_note(L"This program is too large to be read completely. Some names and functions are missing.");
+    }
     add_properties(report, L"General", program.properties);
     add_properties(report, L"Protection", program.protection);
     add_sections(report, program.sections);

@@ -57,6 +57,7 @@ struct ProgramFile {
     std::vector<ProgramResource> resources;
     bool more_imports = false;  // than are listed
     bool more_exports = false;
+    bool is_incomplete = false;  // max_read was reached, so names and entries can be missing anywhere
 };
 
 // Looks only at the start of the headers.
