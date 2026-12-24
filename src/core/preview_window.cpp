@@ -81,6 +81,8 @@ void PreviewWindow::show(Preview preview)
     make_source_ = std::move(preview.make_source);
     dark_canvas_ = settings_.dark_canvas();
     showing_source_ = false;
+    failed_paints_ = 0;
+    gave_up_ = false;
     close_outline();
     relayout();
     watch_view();
@@ -334,6 +336,10 @@ void PreviewWindow::replace_with_source()
 {
     if (!toggle_source()) {
         page_ = Page{};
+        gave_up_ = true;
+        close_search();
+        close_outline();
+        ::ShowScrollBar(window_, SB_BOTH, FALSE);
         invalidate();
     }
     // Do not go back to the view that failed.
@@ -386,7 +392,12 @@ bool PreviewWindow::toggle_canvas()
 void PreviewWindow::on_paint()
 {
     PAINTSTRUCT paint{};
-    ::BeginPaint(window_, &paint);
+    const HDC dc = ::BeginPaint(window_, &paint);
+    if (gave_up_) {
+        paint_failure(dc);
+        ::EndPaint(window_, &paint);
+        return;
+    }
     const HRESULT result = guarded([this] {
         ensure_device();
         const Viewport view = page_.viewport(surface_);
@@ -408,12 +419,36 @@ void PreviewWindow::on_paint()
         check(target_->EndDraw());
     });
     ::EndPaint(window_, &paint);
-    if (FAILED(result)) {
-        drop_device();
+    if (SUCCEEDED(result)) {
+        failed_paints_ = 0;
+    } else {
+        on_paint_error(result);
     }
-    if (result == D2DERR_RECREATE_TARGET) {
-        invalidate();
+}
+
+// A lost device is normal. After anything else, try again once and then show the source.
+void PreviewWindow::on_paint_error(HRESULT error)
+{
+    drop_device();
+    if (error != D2DERR_RECREATE_TARGET && ++failed_paints_ > 1) {
+        failed_paints_ = 0;
+        replace_with_source();
     }
+    invalidate();
+}
+
+// Without Direct2D, which may be what failed.
+void PreviewWindow::paint_failure(HDC dc) const noexcept
+{
+    RECT client{};
+    ::GetClientRect(window_, &client);
+    ::SetDCBrushColor(dc, to_colorref(theme_[ThemeColor::background]));
+    ::FillRect(dc, &client, static_cast<HBRUSH>(::GetStockObject(DC_BRUSH)));
+    ::SetBkMode(dc, TRANSPARENT);
+    ::SetTextColor(dc, to_colorref(theme_[ThemeColor::muted]));
+    const HGDIOBJ previous = ::SelectObject(dc, ::GetStockObject(DEFAULT_GUI_FONT));
+    ::DrawTextW(dc, L"This file could not be shown.", -1, &client, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    ::SelectObject(dc, previous);
 }
 
 LRESULT PreviewWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam)

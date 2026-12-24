@@ -415,6 +415,66 @@ void test_failing_view(PreviewWindow& window)
     CHECK(select_all() == L"source");
 }
 
+// Fails to paint a number of times.
+class BadPainter final : public DocumentView {
+public:
+    BadPainter(int failures, bool in_paint, int& paints) : failures_{failures}, in_paint_{in_paint}, paints_{&paints} {}
+
+    void attach_device(ID2D1RenderTarget&, const BrushSet&, const Theme&) override {}
+    void detach_device() noexcept override {}
+    double layout(float, float, double y) override { return y; }
+    [[nodiscard]] DocumentSize size() const noexcept override { return {}; }
+    void prepare(const Viewport&) override
+    {
+        ++*paints_;
+        fail_if(!in_paint_);
+    }
+    void paint(ID2D1RenderTarget&, const Viewport&, const Highlights&) const override { fail_if(in_paint_); }
+
+private:
+    void fail_if(bool here) const
+    {
+        if (here && *paints_ <= failures_) {
+            throw HResultError{E_OUTOFMEMORY};
+        }
+    }
+
+    int failures_;
+    bool in_paint_;
+    int* paints_;
+};
+
+// One failure is tried again, then the source takes over, and then a message.
+void test_paint_errors(PreviewWindow& window)
+{
+    const auto paint = [&window] {
+        for (int i = 0; i < 10; ++i) {
+            ::SendMessageW(window.handle(), WM_PAINT, 0, 0);  // no window is visible on the desktop of the tests
+        }
+    };
+    for (const bool in_paint : {false, true}) {
+        const auto open = [&](int failures, bool has_source) {
+            int paints = 0;
+            Preview preview{.view = std::make_unique<BadPainter>(failures, in_paint, paints)};
+            if (has_source) {
+                preview.make_source = [] { return make_text_view(L"source", Language::html, false, Graphics::shared()); };
+            }
+            window.show(std::move(preview));
+            paint();
+            press(window, 'A', VK_CONTROL);
+            const std::wstring text = window.selected_text();
+            window.show(preview_of(L"a.txt", "next"));
+            paint();
+            press(window, 'A', VK_CONTROL);
+            CHECK(window.selected_text() == L"next");
+            return std::pair{paints, text};
+        };
+        CHECK(open(1, true) == std::pair(10, std::wstring{}));
+        CHECK(open(100, true) == std::pair(2, std::wstring{L"source"}));
+        CHECK(open(100, false) == std::pair(2, std::wstring{}));
+    }
+}
+
 void test_context_menu(PreviewWindow& window)
 {
     window.show(preview_of(L"a.md", "# Title"));
@@ -614,6 +674,7 @@ void test_window()
                 test_table_view(window);
                 test_outline_panel(window);
                 test_failing_view(window);
+                test_paint_errors(window);
                 test_context_menu(window);
                 report_search_speed(window);
             }

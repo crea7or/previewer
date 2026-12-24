@@ -116,6 +116,8 @@ private:
     void load_if_ready();
     void poll_views();
     void replace_with_source();
+    void on_paint_error(HRESULT error);
+    void paint_failure(HDC dc) const noexcept;
 
     void ensure_device();
     void drop_device() noexcept;
@@ -148,6 +150,8 @@ private:
     std::function<Preview()> load_;  // until the fonts are loaded
     std::function<std::unique_ptr<DocumentView>()> make_source_;  // until the source is first shown
     bool showing_source_ = false;
+    int failed_paints_ = 0;  // since the last one that worked
+    bool gave_up_ = false;   // nothing can show this file
 
     // The views use the device, so they are declared last and destroyed first.
     ComPtr<ID2D1HwndRenderTarget> target_;
