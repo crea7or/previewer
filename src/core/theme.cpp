@@ -2,6 +2,7 @@
 
 #include "core/error.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace previewer {
@@ -39,10 +40,86 @@ constexpr Palette dark_palette{
     return luminance < 128 * 1000;
 }
 
+[[nodiscard]] bool system_uses_high_contrast() noexcept
+{
+    HIGHCONTRASTW settings{};
+    settings.cbSize = sizeof(settings);
+    return ::SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(settings), &settings, 0) != FALSE &&
+           (settings.dwFlags & HCF_HIGHCONTRASTON) != 0;
+}
+
+[[nodiscard]] D2D1_COLOR_F from_colorref(COLORREF color) noexcept
+{
+    return D2D1::ColorF(static_cast<float>(GetRValue(color)) / 255.0F, static_cast<float>(GetGValue(color)) / 255.0F,
+                        static_cast<float>(GetBValue(color)) / 255.0F);
+}
+
+[[nodiscard]] float luminance(const D2D1_COLOR_F& color) noexcept
+{
+    const auto linear = [](float value) {
+        return value <= 0.04045F ? value / 12.92F : std::pow((value + 0.055F) / 1.055F, 2.4F);
+    };
+    return 0.2126F * linear(color.r) + 0.7152F * linear(color.g) + 0.0722F * linear(color.b);
+}
+
+// Text keeps its colour when it is selected, so the colour behind it moves towards the
+// background until the text can be read.
+[[nodiscard]] D2D1_COLOR_F readable_behind(const D2D1_COLOR_F& text, const D2D1_COLOR_F& wanted,
+                                           const D2D1_COLOR_F& background) noexcept
+{
+    constexpr float enough = 4.5F;
+    constexpr int steps = 16;
+    for (int step = 0; step < steps; ++step) {
+        const float t = static_cast<float>(step) / static_cast<float>(steps);
+        const auto mix = [t](float a, float b) { return a + (b - a) * t; };
+        const D2D1_COLOR_F color = D2D1::ColorF(mix(wanted.r, background.r), mix(wanted.g, background.g),
+                                                mix(wanted.b, background.b));
+        if (contrast(text, color) >= enough) {
+            return color;
+        }
+    }
+    return background;
+}
+
 }  // namespace
+
+float contrast(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b) noexcept
+{
+    const float first = luminance(a) + 0.05F;
+    const float second = luminance(b) + 0.05F;
+    return std::max(first, second) / std::min(first, second);
+}
+
+Theme make_contrast_theme(const ContrastColors& colors) noexcept
+{
+    Theme theme;
+    theme.dark = is_dark(colors.background);
+    const D2D1_COLOR_F background = from_colorref(colors.background);
+    const D2D1_COLOR_F text = from_colorref(colors.text);
+    const auto set = [&theme](ThemeColor color, const D2D1_COLOR_F& value) {
+        theme.colors[static_cast<std::size_t>(color)] = value;
+    };
+    theme.colors.fill(text);
+    set(ThemeColor::background, background);
+    set(ThemeColor::code_background, background);
+    set(ThemeColor::table_header, background);
+    set(ThemeColor::muted, from_colorref(colors.muted));
+    set(ThemeColor::link, from_colorref(colors.link));
+    set(ThemeColor::selection, readable_behind(text, from_colorref(colors.highlight), background));
+    set(ThemeColor::current_match, theme[ThemeColor::selection]);
+    set(ThemeColor::match, readable_behind(text, from_colorref(colors.link), background));
+    return theme;
+}
 
 Theme make_theme(std::optional<COLORREF> host_background)
 {
+    if (system_uses_high_contrast()) {
+        return make_contrast_theme(ContrastColors{.background = ::GetSysColor(COLOR_WINDOW),
+                                                  .text = ::GetSysColor(COLOR_WINDOWTEXT),
+                                                  .muted = ::GetSysColor(COLOR_GRAYTEXT),
+                                                  .link = ::GetSysColor(COLOR_HOTLIGHT),
+                                                  .highlight = ::GetSysColor(COLOR_HIGHLIGHT)});
+    }
     Theme theme;
     theme.dark = host_background ? is_dark(*host_background) : system_uses_dark_mode();
     const Palette& palette = theme.dark ? dark_palette : light_palette;
@@ -51,10 +128,7 @@ Theme make_theme(std::optional<COLORREF> host_background)
     }
     if (host_background) {
         // Blend in with the pane around us.
-        const COLORREF color = *host_background;
-        theme.colors[static_cast<std::size_t>(ThemeColor::background)] =
-            D2D1::ColorF(static_cast<float>(GetRValue(color)) / 255.0F, static_cast<float>(GetGValue(color)) / 255.0F,
-                         static_cast<float>(GetBValue(color)) / 255.0F);
+        theme.colors[static_cast<std::size_t>(ThemeColor::background)] = from_colorref(*host_background);
     }
     return theme;
 }

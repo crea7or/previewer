@@ -102,15 +102,12 @@ public:
                           D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
     }
 
-    // B switches the background, for white or black artwork.
-    bool on_key(UINT virtual_key) override
+    [[nodiscard]] bool has_canvas() const noexcept override { return true; }
+
+    void set_dark_canvas(bool dark) override
     {
-        if (virtual_key != L'B') {
-            return false;
-        }
-        dark_ = !dark_;
+        dark_ = dark;
         create_brushes();
-        return true;
     }
 
 private:
@@ -221,7 +218,7 @@ private:
     std::optional<D2D1_SIZE_F> image_;  // once it is loaded
     float fit_ = 1.0F;  // image units to DIPs at zoom 1
     D2D1_SIZE_F page_{};
-    bool dark_ = false;  // light in every theme: most artwork is made for white paper
+    bool dark_ = false;
 
     ComPtr<ID2D1RenderTarget> target_;
     ComPtr<ID2D1SolidColorBrush> base_;

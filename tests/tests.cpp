@@ -755,6 +755,25 @@ void test_hex_dump()
     return result;
 }
 
+void test_contrast_theme()
+{
+    const auto black = D2D1::ColorF(0x000000);
+    const auto white = D2D1::ColorF(0xFFFFFF);
+    CHECK(contrast(black, white) > 20.9F && contrast(black, white) < 21.1F);
+    // Like "Aquatic", "Desert" and "Night sky" of Windows 11, and the old yellow on black.
+    for (const ContrastColors& colors :
+         {ContrastColors{0x202020, 0xFFFFFF, 0xA6A6A6, 0xFFE975, 0xEFB38E}, ContrastColors{0xEFFAFF, 0x3D3D3D, 0x676767, 0x5E5E1C, 0x575390},
+          ContrastColors{0x000000, 0xFFFFFF, 0xA6A6A6, 0x3B6FFF, 0xB46FD6}, ContrastColors{0x000000, 0x00FFFF, 0x00FF00, 0xFFFF00, 0xFF0000}}) {
+        const Theme theme = make_contrast_theme(colors);
+        for (const ThemeColor back : {ThemeColor::background, ThemeColor::code_background, ThemeColor::table_header,
+                                      ThemeColor::selection, ThemeColor::match, ThemeColor::current_match}) {
+            CHECK(contrast(theme[ThemeColor::text], theme[back]) >= 4.5F);
+            CHECK(contrast(theme[ThemeColor::comment], theme[back]) >= 4.5F);
+        }
+        CHECK(contrast(theme[ThemeColor::selection], theme[ThemeColor::background]) > 1.2F);
+    }
+}
+
 void test_css_colors()
 {
     const auto hex_of = [](std::wstring_view text) {
@@ -1217,6 +1236,39 @@ private:
 };
 
 // A view that fails gives way to the source.
+void test_settings(HWND parent)
+{
+    constexpr wchar_t key[] = L"Software\\PreviewerTest-Settings";
+    const auto open = [&] {
+        return std::make_unique<PreviewWindow>(parent, RECT{0, 0, 600, 400}, Graphics::shared(),
+                                               make_theme(RGB(255, 255, 255)), Settings{key});
+    };
+    CHECK(Settings{}.zoom() == 1.0F && !Settings{}.dark_canvas());
+    auto window = open();
+    window->show(preview_of(L"a.md", "# A"));
+    CHECK(window->zoom() == 1.0F);
+    press(*window, VK_ADD, VK_CONTROL);
+    window = open();
+    window->show(preview_of(L"b.txt", "text"));
+    CHECK(window->zoom() > 1.09F && window->zoom() < 1.11F);
+    // Pictures start as large as the window and do not change the zoom of text.
+    window->show(preview_of(L"a.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>"));
+    CHECK(window->zoom() == 1.0F);
+    press(*window, VK_ADD, VK_CONTROL);
+    CHECK(press(*window, 'B'));
+    CHECK(Settings{key}.dark_canvas());
+    CHECK(press(*window, 'S'));
+    CHECK(window->zoom() > 1.09F && window->zoom() < 1.11F);
+    CHECK(!press(*window, 'B'));
+    press(*window, '0', VK_CONTROL);
+    CHECK(Settings{key}.zoom() == 1.0F);
+    Settings{key}.set_zoom(5000.0F);
+    window->show(preview_of(L"b.txt", "text"));
+    CHECK(window->zoom() == 8.0F);
+    window.reset();
+    CHECK(::RegDeleteTreeW(HKEY_CURRENT_USER, key) == ERROR_SUCCESS);
+}
+
 void test_failing_view(PreviewWindow& window)
 {
     window.show(Preview{.view = std::make_unique<FailingView>(), .make_source = [] {
@@ -1314,6 +1366,7 @@ void test_window()
                 test_context_menu(window);
                 report_search_speed(window);
             }
+            test_settings(parent);
             ::DestroyWindow(parent);
         });
         CHECK(SUCCEEDED(result));
@@ -1416,6 +1469,7 @@ int main()
     test_json_format();
     test_hex_dump();
     test_outline();
+    test_contrast_theme();
     test_css_colors();
     test_brackets();
     test_search();

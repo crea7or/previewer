@@ -149,8 +149,9 @@ public:
     // Vertical position of a target from link_at() or outline().
     virtual double resolve([[maybe_unused]] ScrollTarget target) { return 0.0; }
 
-    // Returns true if the key changed the view and it must be repainted.
-    virtual bool on_key([[maybe_unused]] UINT virtual_key) { return false; }
+    // Pictures show a pattern through their transparent parts. It can be light or dark, for white or black artwork.
+    [[nodiscard]] virtual bool has_canvas() const noexcept { return false; }
+    virtual void set_dark_canvas([[maybe_unused]] bool dark) {}
 };
 
 // A document ready to show.

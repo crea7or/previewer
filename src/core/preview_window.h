@@ -5,6 +5,7 @@
 #include "core/graphics.h"
 #include "core/outline_panel.h"
 #include "core/search_bar.h"
+#include "core/settings.h"
 #include "core/theme.h"
 #include "core/win.h"
 
@@ -19,7 +20,8 @@ namespace previewer {
 
 class PreviewWindow {
 public:
-    PreviewWindow(HWND parent, const RECT& bounds, std::shared_ptr<Graphics> graphics, const Theme& theme);
+    PreviewWindow(HWND parent, const RECT& bounds, std::shared_ptr<Graphics> graphics, const Theme& theme,
+                  Settings settings = {});
     ~PreviewWindow();
     PreviewWindow(const PreviewWindow&) = delete;
     PreviewWindow& operator=(const PreviewWindow&) = delete;
@@ -44,6 +46,8 @@ public:
     bool handle_key(UINT virtual_key);
 
     [[nodiscard]] HWND handle() const noexcept { return window_; }
+
+    [[nodiscard]] float zoom() const noexcept { return page_.zoom; }
 
     // As it would be copied, with Windows line breaks.
     [[nodiscard]] std::wstring selected_text() const;
@@ -101,6 +105,8 @@ private:
     void go_to_entry(std::size_t index);
 
     bool toggle_source();
+    bool toggle_canvas();
+    [[nodiscard]] Page make_page(std::unique_ptr<DocumentView> view) const;
     void watch_view() noexcept;
     void poll_views();
     void replace_with_source();
@@ -121,12 +127,14 @@ private:
 
     std::shared_ptr<Graphics> graphics_;
     Theme theme_;
+    Settings settings_;
     HWND window_ = nullptr;
     SIZE window_size_{};
     SIZE client_{};  // without the outline
     float dpi_scale_ = 1.0F;
     bool updating_scroll_bars_ = false;
     bool dragging_ = false;
+    bool dark_canvas_ = false;  // light in every theme: most artwork is made for white paper
 
     std::unique_ptr<SearchBar> search_;
     std::wstring query_;

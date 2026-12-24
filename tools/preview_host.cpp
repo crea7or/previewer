@@ -3,6 +3,7 @@
 
 #include "core/error.h"
 #include "core/file_type.h"
+#include "core/settings.h"
 #include "shell/class_ids.h"
 
 #include <psapi.h>
@@ -405,6 +406,9 @@ int wmain(int count, wchar_t** values)
     if (options->low_integrity && !enter_low_integrity()) {
         ::fputws(L"Could not lower the integrity level.\n", stderr);
         return 1;
+    }
+    if (!options->png.empty() || options->stress > 0) {
+        ::SetEnvironmentVariableW(Settings::off_variable, L"1");  // pictures do not depend on the user
     }
     ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {

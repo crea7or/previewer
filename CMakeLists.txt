@@ -53,6 +53,7 @@ add_library(previewer_core STATIC
     src/core/graphics.cpp
     src/core/outline_panel.cpp
     src/core/preview_window.cpp
+    src/core/settings.cpp
     src/core/search_bar.cpp
     src/core/stream_reader.cpp
     src/core/text_decode.cpp

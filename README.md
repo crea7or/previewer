@@ -17,7 +17,8 @@ Select a file, press `Alt+P`, and read it without opening anything.
   limits.
 - **Helps with reading code.** Outline, matching brackets when you click next to one, and CSS colours shown
   as colours.
-- **Light and dark**, following the Windows setting.
+- **Remembers.** The zoom of text and the background of pictures stay for the next file.
+- **Light, dark and contrast themes**, following the Windows settings.
 
 ## Install
 

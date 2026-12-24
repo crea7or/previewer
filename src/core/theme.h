@@ -52,7 +52,21 @@ struct Theme {
     }
 };
 
-// Picks light or dark from the host background if given, else from the system setting.
+// The few colours of a contrast theme of Windows.
+struct ContrastColors {
+    COLORREF background = 0;
+    COLORREF text = 0;
+    COLORREF muted = 0;
+    COLORREF link = 0;
+    COLORREF highlight = 0;
+};
+[[nodiscard]] Theme make_contrast_theme(const ContrastColors& colors) noexcept;
+
+// From 1 (the same) to 21 (black on white), as the accessibility guidelines of the web define it.
+[[nodiscard]] float contrast(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b) noexcept;
+
+// Follows the contrast theme of the system if there is one. Otherwise picks light or dark from the
+// host background if given, else from the system setting.
 [[nodiscard]] Theme make_theme(std::optional<COLORREF> host_background);
 
 [[nodiscard]] COLORREF to_colorref(const D2D1_COLOR_F& color) noexcept;

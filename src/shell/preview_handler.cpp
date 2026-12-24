@@ -72,7 +72,8 @@ IFACEMETHODIMP PreviewHandler::DoPreview() noexcept
             preview.view = make_message_view(L"This file could not be read.", graphics);
         }
         window_.reset();
-        window_ = std::make_unique<PreviewWindow>(parent_, bounds_, std::move(graphics), make_theme(background_));
+        window_ = std::make_unique<PreviewWindow>(parent_, bounds_, std::move(graphics), make_theme(background_),
+                                                  Settings::of_user());
         window_->show(std::move(preview));
     });
 }

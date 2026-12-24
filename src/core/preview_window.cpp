@@ -64,8 +64,9 @@ constexpr std::size_t max_query_from_selection = 200;
 
 }  // namespace
 
-PreviewWindow::PreviewWindow(HWND parent, const RECT& bounds, std::shared_ptr<Graphics> graphics, const Theme& theme)
-    : graphics_{std::move(graphics)}, theme_{theme}
+PreviewWindow::PreviewWindow(HWND parent, const RECT& bounds, std::shared_ptr<Graphics> graphics, const Theme& theme,
+                             Settings settings)
+    : graphics_{std::move(graphics)}, theme_{theme}, settings_{std::move(settings)}
 {
     WNDCLASSEXW window_class{};
     window_class.cbSize = sizeof(window_class);
@@ -104,14 +105,27 @@ void PreviewWindow::unregister_class() noexcept
 void PreviewWindow::show(Preview preview)
 {
     drop_device();
-    page_ = Page{.view = std::move(preview.view)};
+    page_ = make_page(std::move(preview.view));
     other_ = Page{};
     make_source_ = std::move(preview.make_source);
+    dark_canvas_ = settings_.dark_canvas();
     showing_source_ = false;
     close_outline();
     relayout();
     watch_view();
     ::ShowWindow(window_, SW_SHOWNA);
+}
+
+// With the settings of the last file.
+PreviewWindow::Page PreviewWindow::make_page(std::unique_ptr<DocumentView> view) const
+{
+    Page page{.view = std::move(view)};
+    if (page.view && page.view->has_canvas()) {
+        page.view->set_dark_canvas(settings_.dark_canvas());
+    } else {
+        page.zoom = std::clamp(settings_.zoom(), min_zoom, max_zoom);
+    }
+    return page;
 }
 
 void PreviewWindow::set_parent(HWND parent, const RECT& bounds)
@@ -248,6 +262,9 @@ void PreviewWindow::set_zoom(float zoom, POINT anchor)
     const double x = page_.x + anchor.x / old_scale;
     const double y = page_.y + anchor.y / old_scale;
     page_.zoom = zoom;
+    if (!page_.view->has_canvas()) {
+        settings_.set_zoom(zoom);
+    }
     if (page_.view->reflows_on_zoom()) {
         relayout();
     } else {
@@ -456,11 +473,12 @@ bool PreviewWindow::handle_key(UINT virtual_key)
             return true;
         }
         break;
+    case L'B':
+        if (toggle_canvas()) {
+            return true;
+        }
+        break;
     default: break;
-    }
-    if (page_.view->on_key(virtual_key)) {
-        invalidate();
-        return true;
     }
     return false;
 }
@@ -855,7 +873,7 @@ void PreviewWindow::replace_with_source()
 bool PreviewWindow::toggle_source()
 {
     if (make_source_) {
-        other_.view = make_source_();
+        other_ = make_page(make_source_());
         make_source_ = nullptr;
     }
     if (!other_.view) {
@@ -879,9 +897,22 @@ bool PreviewWindow::toggle_source()
     return true;
 }
 
+bool PreviewWindow::toggle_canvas()
+{
+    if (!page_.view || !page_.view->has_canvas()) {
+        return false;
+    }
+    const bool dark = !dark_canvas_;
+    page_.view->set_dark_canvas(dark);
+    dark_canvas_ = dark;
+    settings_.set_dark_canvas(dark);
+    invalidate();
+    return true;
+}
+
 void PreviewWindow::on_context_menu(LPARAM position)
 {
-    enum Command : UINT { none, copy, all, find, outline, source };
+    enum Command : UINT { none, copy, all, find, outline, source, canvas };
     struct MenuDeleter {
         void operator()(HMENU menu) const noexcept { ::DestroyMenu(menu); }
     };
@@ -908,6 +939,10 @@ void PreviewWindow::on_context_menu(LPARAM position)
         add(source, L"&Source\tS", true);
         ::CheckMenuItem(menu.get(), source, showing_source_ ? MF_CHECKED : MF_UNCHECKED);
     }
+    if (page_.view->has_canvas()) {
+        add(canvas, L"Dark &background\tB", true);
+        ::CheckMenuItem(menu.get(), canvas, dark_canvas_ ? MF_CHECKED : MF_UNCHECKED);
+    }
     POINT point{GET_X_LPARAM(position), GET_Y_LPARAM(position)};
     if (point.x == -1 && point.y == -1) {  // opened with the keyboard
         point = POINT{};
@@ -926,6 +961,7 @@ void PreviewWindow::on_context_menu(LPARAM position)
     case find: open_search({}); break;
     case outline: toggle_outline(); break;
     case source: toggle_source(); break;
+    case canvas: toggle_canvas(); break;
     case none: break;
     }
 }
