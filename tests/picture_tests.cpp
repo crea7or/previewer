@@ -54,10 +54,10 @@ void test_svg()
 }
 
 // Many lines that all cross each other: slow to draw, small to load.
-[[nodiscard]] std::string slow_svg()
+[[nodiscard]] std::string slow_svg(int lines = 200'000)
 {
     std::string path = "<path fill='none' stroke='red' d='M0 0";
-    for (int i = 0; i < 200'000; ++i) {
+    for (int i = 0; i < lines; ++i) {
         path += 'L' + std::to_string(i * 37 % 100) + ' ' + std::to_string(i * 61 % 100);
     }
     return svg_file(path + "'/>");
@@ -95,6 +95,83 @@ void test_svg_process()
         PictureProcess process{svg_file("<text>" + std::string(8 << 20, 'x') + "</text>"),
                            PictureLimits{.memory = std::size_t{12} << 20U}};
         CHECK(process.wait(seconds{5}) == State::failed);
+    }
+}
+
+// Repaints of a slow drawing show the previous one. In the end it looks as if it were opened that way.
+void test_slow_repaints()
+{
+    using std::chrono::milliseconds;
+    using Clock = std::chrono::steady_clock;
+    struct Com {
+        Com() noexcept { static_cast<void>(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)); }
+        ~Com() { ::CoUninitialize(); }
+    } const com;
+    const Theme theme = make_theme(RGB(255, 255, 255));
+    ComPtr<IWICImagingFactory> factory;
+    REQUIRE(SUCCEEDED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))));
+    ComPtr<IWICBitmap> bitmap;
+    REQUIRE(SUCCEEDED(factory->CreateBitmap(800, 600, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)));
+    ComPtr<ID2D1RenderTarget> target;
+    REQUIRE(SUCCEEDED(Graphics::shared()->d2d().CreateWicBitmapRenderTarget(bitmap.Get(), D2D1::RenderTargetProperties(),
+                                                                            &target)));
+    const BrushSet brushes{*target.Get(), theme};
+
+    Clock::duration waited{};  // by the last call of prepare()
+    const auto paint = [&](DocumentView& view, const Viewport& viewport) {
+        const auto start = Clock::now();
+        view.prepare(viewport);
+        waited = Clock::now() - start;
+        target->BeginDraw();
+        target->SetTransform(D2D1::Matrix3x2F::Scale(viewport.scale, viewport.scale));
+        target->Clear(D2D1::ColorF(D2D1::ColorF::White));
+        view.paint(*target.Get(), viewport, Highlights{});
+        CHECK(SUCCEEDED(target->EndDraw()));
+        std::vector<BYTE> pixels(800 * 600 * 4);
+        CHECK(SUCCEEDED(bitmap->CopyPixels(nullptr, 800 * 4, static_cast<UINT>(pixels.size()), pixels.data())));
+        return pixels;
+    };
+    const auto finish = [&](DocumentView& view, const Viewport& viewport) {
+        auto pixels = paint(view, viewport);
+        for (const auto stop = Clock::now() + std::chrono::seconds{10}; view.is_busy() && Clock::now() < stop;) {
+            if (view.poll() == DocumentView::Progress::changed) {
+                pixels = paint(view, viewport);
+            }
+            std::this_thread::sleep_for(milliseconds{2});
+        }
+        CHECK(!view.is_busy());
+        return pixels;
+    };
+    const auto open = [&](int lines) {
+        const std::string svg = slow_svg(lines);
+        auto view = make_svg_view(std::wstring(svg.begin(), svg.end()));
+        REQUIRE(view != nullptr);
+        view->attach_device(*target.Get(), brushes, theme);
+        return view;
+    };
+    const std::vector<BYTE> blank(800 * 600 * 4, BYTE{0xFF});
+    const Viewport large{0.0, 0.0, 800.0F, 600.0F, 1.0F};
+    const Viewport narrow{0.0, 0.0, 300.0F, 500.0F, 1.0F};
+    const Viewport zoomed{50.0, 70.0, 400.0F, 300.0F, 2.0F};
+    for (const int lines : {20, 2'000}) {
+        const auto start = Clock::now();
+        const auto view = open(lines);
+        view->layout(800.0F, 600.0F, 0.0);
+        static_cast<void>(paint(*view, large));
+        CHECK(Clock::now() - start < milliseconds{180});  // 100 of them waiting for the worker
+        static_cast<void>(finish(*view, large));
+
+        view->layout(300.0F, 500.0F, 0.0);
+        for (const Viewport& viewport : {narrow, zoomed, narrow}) {
+            const auto pixels = paint(*view, viewport);
+            CHECK(waited < milliseconds{60});  // 15 of them for the worker
+            CHECK(pixels != blank);
+            const auto fresh = open(lines);
+            fresh->layout(300.0F, 500.0F, 0.0);
+            CHECK(finish(*view, viewport) == finish(*fresh, viewport));
+            fresh->detach_device();
+        }
+        view->detach_device();
     }
 }
 
@@ -271,6 +348,7 @@ void run_picture_tests()
     test_svg();
     test_svg_process();
     test_hostile_svg();
+    test_slow_repaints();
     test_svg_guard();
     test_images();
     test_thumbnails();

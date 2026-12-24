@@ -20,14 +20,18 @@ namespace {
 constexpr float page_margin = 16.0F;
 constexpr float checker_size = 8.0F;
 
-// Most files are ready within this time. Slower ones appear when they are done.
+// Most files are loaded and drawn within this time. Slower ones appear when they are done.
 constexpr std::chrono::milliseconds patience{100};
+// Later there is something to show already. Quick files still change without a delay.
+constexpr std::chrono::milliseconds repaint_patience{15};
 
 class PictureView final : public DocumentView {
 public:
     PictureView(std::string_view content, PictureKind kind) : process_{content, {}, kind}, kind_{kind}
     {
-        advance(patience);
+        const auto start = std::chrono::steady_clock::now();
+        advance(patience_);
+        spend_patience(start);
     }
 
     // False if the file cannot be shown.
@@ -61,7 +65,8 @@ public:
 
     void prepare(const Viewport& viewport) override
     {
-        const auto stop = std::chrono::steady_clock::now() + patience;
+        const auto start = std::chrono::steady_clock::now();
+        const auto stop = start + std::max(bitmap_ ? repaint_patience : patience_, repaint_patience);
         const bool was_busy = is_busy();
         while (target_ && !is_current(viewport) && usable()) {
             if (process_.state() == PictureProcess::State::idle) {
@@ -73,6 +78,7 @@ public:
                 break;
             }
         }
+        spend_patience(start);
     }
 
     [[nodiscard]] bool is_busy() const noexcept override { return process_.state() != PictureProcess::State::idle; }
@@ -91,15 +97,19 @@ public:
             return;
         }
         paint_checkerboard(target, viewport);
-        // The bitmap may still show the previous place: move it to where that part is now.
-        const D2D1_POINT_2F origin = image_origin(viewport);
-        const D2D1_POINT_2F drawn_origin = image_origin(drawn_);
-        const float x = origin.x - drawn_origin.x;
-        const float y = origin.y - drawn_origin.y;
         const D2D1_SIZE_F size = bitmap_->GetSize();
-        target.DrawBitmap(bitmap_.Get(),
-                          D2D1::RectF(x, y, x + size.width / drawn_.scale, y + size.height / drawn_.scale), 1.0F,
-                          D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        if (is_current(viewport)) {
+            target.DrawBitmap(bitmap_.Get(),
+                              D2D1::RectF(0.0F, 0.0F, size.width / viewport.scale, size.height / viewport.scale), 1.0F,
+                              D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+            return;
+        }
+        // Still the previous place and scale: put it where that part of the image is now.
+        const D2D1_POINT_2F origin = image_origin(viewport);
+        const float factor = fit_ / drawn_.scale;
+        const float x = origin.x - drawn_.x * factor;
+        const float y = origin.y - drawn_.y * factor;
+        target.DrawBitmap(bitmap_.Get(), D2D1::RectF(x, y, x + size.width * factor, y + size.height * factor));
     }
 
     [[nodiscard]] bool has_canvas() const noexcept override { return true; }
@@ -111,13 +121,15 @@ public:
     }
 
 private:
-    [[nodiscard]] static bool is_same(const Viewport& a, const Viewport& b) noexcept
-    {
-        return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && a.scale == b.scale;
-    }
     [[nodiscard]] bool is_current(const Viewport& viewport) const noexcept
     {
-        return bitmap_ && is_same(viewport, drawn_);
+        return bitmap_ && frame_for(viewport) == drawn_;
+    }
+
+    void spend_patience(std::chrono::steady_clock::time_point start) noexcept
+    {
+        const auto spent = std::chrono::ceil<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+        patience_ = std::max(patience_ - spent, std::chrono::milliseconds{0});
     }
 
     // Takes over what the process has finished. Returns false if it has not.
@@ -129,9 +141,9 @@ private:
         if (!image_) {
             image_ = process_.image_size();
             fit_image();
-        } else if (target_ && !outdated_) {
+        } else if (target_) {
             const auto format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
-            const auto size = D2D1::SizeU(static_cast<UINT32>(frame_.width), static_cast<UINT32>(frame_.height));
+            const auto size = D2D1::SizeU(static_cast<UINT32>(requested_.width), static_cast<UINT32>(requested_.height));
             bitmap_.Reset();
             check(target_->CreateBitmap(size, process_.pixels(), size.width * 4U, D2D1::BitmapProperties(format),
                                         &bitmap_));
@@ -140,20 +152,23 @@ private:
         return true;
     }
 
-    void start_drawing(const Viewport& viewport)
+    [[nodiscard]] PictureFrame frame_for(const Viewport& viewport) const noexcept
     {
         const D2D1_POINT_2F origin = image_origin(viewport);
-        frame_ = PictureFrame{.width = std::max(1, static_cast<int>(std::lround(viewport.width * viewport.scale))),
-                          .height = std::max(1, static_cast<int>(std::lround(viewport.height * viewport.scale))),
-                          .scale = fit_ * viewport.scale,
-                          .x = origin.x * viewport.scale,
-                          .y = origin.y * viewport.scale};
-        requested_ = viewport;
-        outdated_ = false;
-        process_.render(frame_);
+        return {.width = std::max(1, static_cast<int>(std::lround(viewport.width * viewport.scale))),
+                .height = std::max(1, static_cast<int>(std::lround(viewport.height * viewport.scale))),
+                .scale = fit_ * viewport.scale,
+                .x = origin.x * viewport.scale,
+                .y = origin.y * viewport.scale};
     }
 
-    // Scales the image to the page. What was drawn for another scale is useless.
+    void start_drawing(const Viewport& viewport)
+    {
+        requested_ = frame_for(viewport);
+        process_.render(requested_);
+    }
+
+    // Scales the image to the page.
     void fit_image() noexcept
     {
         if (image_) {
@@ -164,8 +179,6 @@ private:
                 fit_ = std::min(fit_, 1.0F);  // pixels do not get sharper
             }
         }
-        bitmap_.Reset();
-        outdated_ = true;
     }
 
     void create_brushes()
@@ -224,10 +237,9 @@ private:
     ComPtr<ID2D1SolidColorBrush> base_;
     ComPtr<ID2D1SolidColorBrush> square_;
     ComPtr<ID2D1Bitmap> bitmap_;
-    Viewport drawn_;      // what bitmap_ shows
-    Viewport requested_;  // what the process is drawing, as frame_
-    PictureFrame frame_;
-    bool outdated_ = false;  // the layout has changed since
+    PictureFrame drawn_;      // what bitmap_ shows
+    PictureFrame requested_;  // what the process is drawing
+    std::chrono::milliseconds patience_ = patience;  // left for the first picture
 };
 
 }  // namespace

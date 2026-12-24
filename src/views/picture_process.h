@@ -23,6 +23,8 @@ struct PictureFrame {
     float scale = 1.0F;  // image units to pixels
     float x = 0.0F;      // where the image starts, in pixels
     float y = 0.0F;
+
+    friend bool operator==(const PictureFrame&, const PictureFrame&) = default;
 };
 
 class PictureProcess {
