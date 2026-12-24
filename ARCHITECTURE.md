@@ -42,7 +42,8 @@ A layer uses only the layers below it. `worker` uses none of them. The others kn
 7. `PreviewWindow` lays the view out in slices of a few milliseconds and paints it.
 
 Step 5 has two parts because reading the stream is a call to Explorer. While it runs, Explorer can call the
-DLL and close the preview, so the stream is only used while the preview is being opened.
+DLL and close the preview, so the stream is only used while the preview is being opened. A stream that cannot
+go back is copied to memory, but only as far as a format reads, and its size is not known before its end.
 
 ## Main types
 
@@ -65,10 +66,17 @@ DLL and close the preview, so the stream is only used while the preview is being
 
 - **The user interface thread never waits for long.** Explorer waits for it. Fonts are loaded on another
   thread, long texts are laid out in slices, pictures are drawn by the worker and shown when they are ready.
+  Opening a picture waits up to 100 ms for it, to avoid a flash of an empty pane; a repaint shows the old
+  drawing scaled until the new one is there.
 - **Files are not trusted.** Each format has a size limit. The parsers for pictures run only in the worker,
   which has no access to the window system, 5 seconds for each request and 768 MB. What the worker answers
   is not trusted either.
-- **There is always something to see.** A damaged file is shown as its source, its bytes or a message.
+- **There is always something to see.** A damaged file is shown as its source, its bytes or a message. A view that
+  cannot be drawn is tried twice, then replaced in the same way.
+- **The place in view stays.** A long document is measured around the place that is shown; other heights are
+  estimates. When sizes change, `DocumentView::settle()` says where the content is now.
+- **The text of a view never changes.** Search results and the selection are offsets into it. A view that cuts long
+  texts shows the part with the match (`show_part()`), and captions are in the text of images that are shown.
 - **No exception leaves the DLL.** `guarded()` in `core/error.h` turns them into error codes at each entry.
 - **Drawing is done in software.** A device of the graphics card takes about 100 ms longer for the first preview.
 
@@ -106,4 +114,5 @@ is in the menu, also `PreviewWindow::state_of()`.
 | `window` | the real window with real messages, on a desktop of its own |
 | `random` | random input for the lexers and parsers |
 
-`previewer_tests AREA` runs one of them.
+`previewer_tests AREA` runs one of them. `CHECK` reports a failure and goes on; `REQUIRE` ends the area, for what the
+next lines depend on. `preview_host FILE --png PICTURE` also says what it shows: a picture, document, source or message.
