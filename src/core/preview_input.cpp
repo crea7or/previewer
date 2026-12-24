@@ -11,10 +11,17 @@ namespace previewer {
 namespace {
 
 constexpr double line_step = 20.0;    // DIPs per scroll line
-constexpr double page_overlap = 40.0;
 constexpr float zoom_step = 1.1F;
 constexpr std::size_t max_query_from_selection = 200;
 constexpr UINT drag_interval = 30;  // milliseconds
+
+// How far a page key goes. Two pages have a little in common, but less if few lines fit into the window.
+[[nodiscard]] double page_step(float length) noexcept
+{
+    constexpr double overlap = 40.0;
+    const auto page = static_cast<double>(length);
+    return page - std::min(overlap, page / 4.0);
+}
 
 [[nodiscard]] bool is_down(int key) noexcept
 {
@@ -70,13 +77,13 @@ void PreviewWindow::on_scroll_bar(int bar, UINT request)
 {
     const bool vertical = bar == SB_VERT;
     const Viewport view = page_.viewport(surface_);
-    const double page = static_cast<double>(vertical ? view.height : view.width);
+    const double page = page_step(vertical ? view.height : view.width);
     double position = vertical ? page_.y() : page_.x();
     switch (request) {
     case SB_LINEUP: position -= line_step; break;
     case SB_LINEDOWN: position += line_step; break;
-    case SB_PAGEUP: position -= page - page_overlap; break;
-    case SB_PAGEDOWN: position += page - page_overlap; break;
+    case SB_PAGEUP: position -= page; break;
+    case SB_PAGEDOWN: position += page; break;
     case SB_THUMBTRACK:
     case SB_THUMBPOSITION: {
         SCROLLINFO info{};
@@ -103,11 +110,12 @@ void PreviewWindow::on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal)
     UINT lines = 3;
     ::SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
     const Viewport view = page_.viewport(surface_);
-    const double distance = lines == WHEEL_PAGESCROLL ? static_cast<double>(view.height) - page_overlap
+    const bool sideways = horizontal || (GET_KEYSTATE_WPARAM(wparam) & MK_SHIFT) != 0;
+    const double distance = lines == WHEEL_PAGESCROLL ? page_step(sideways ? view.width : view.height)
                                                       : lines * line_step / static_cast<double>(page_.zoom());
     if (horizontal) {
         scroll_to(page_.x() + notches * distance, page_.y());
-    } else if ((GET_KEYSTATE_WPARAM(wparam) & MK_SHIFT) != 0) {
+    } else if (sideways) {
         scroll_to(page_.x() - notches * distance, page_.y());
     } else {
         scroll_to(page_.x(), page_.y() - notches * distance);
@@ -121,7 +129,7 @@ bool PreviewWindow::run(Command command)
 {
     const double x = page_.x();
     const double y = page_.y();
-    const double page = static_cast<double>(page_.viewport(surface_).height) - page_overlap;
+    const double page = page_step(page_.viewport(surface_).height);
     const POINT origin{};
     switch (command) {
     case Command::none: return false;

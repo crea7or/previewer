@@ -457,6 +457,43 @@ void report_search_speed(PreviewWindow& window)
     }
 }
 
+// At a high zoom a page can be shorter than what two pages usually have in common.
+void test_pages_at_high_zoom(HWND parent)
+{
+    std::string lines;
+    for (int i = 0; i < 100; ++i) {
+        lines += std::string(200, 'x') + "\n";
+    }
+    const auto graphics = Graphics::shared();
+    for (const int side : {190, 320, 328, 700}) {  // 24, 40, 41 and 88 units, without the scroll bars
+        PreviewWindow window{parent, RECT{0, 0, side, side}, graphics, make_theme(RGB(255, 255, 255)), Settings{}};
+        window.show(preview_of(L"a.txt", lines));
+        ::SendMessageW(window.handle(), WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, 30 * WHEEL_DELTA), 0);
+        const auto position = [&window](int bar) {
+            SCROLLINFO info{};
+            info.cbSize = sizeof(info);
+            info.fMask = SIF_POS;
+            ::GetScrollInfo(window.handle(), bar, &info);
+            return info.nPos;
+        };
+        press(window, VK_NEXT);
+        const int first = position(SB_VERT);
+        CHECK(first > side / 3 && first < side);
+        press(window, VK_NEXT);
+        CHECK(position(SB_VERT) > first);
+        press(window, VK_PRIOR);
+        CHECK(std::abs(position(SB_VERT) - first) <= 1);
+        for (const auto& [message, bar] : {std::pair{WM_VSCROLL, SB_VERT}, std::pair{WM_HSCROLL, SB_HORZ}}) {
+            const int before = position(bar);
+            ::SendMessageW(window.handle(), message, SB_PAGEDOWN, 0);
+            const int after = position(bar);
+            CHECK(after > before && after < before + side);
+            ::SendMessageW(window.handle(), message, SB_PAGEUP, 0);
+            CHECK(std::abs(position(bar) - before) <= 1);
+        }
+    }
+}
+
 // The worker reads the pictures inside a document. The view goes on without them until they are ready.
 void test_embedded_images()
 {
@@ -583,6 +620,7 @@ void test_window()
             test_settings(parent);
             test_late_fonts(parent);
             test_closing_while_opening(parent);
+            test_pages_at_high_zoom(parent);
             test_embedded_images();
             ::DestroyWindow(parent);
         });
