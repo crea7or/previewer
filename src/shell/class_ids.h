@@ -1,6 +1,6 @@
 #pragma once
-// One class per kind of document. They share an implementation, but the class tells
-// what to show even when the stream has no file name.
+// They share an implementation, but the class tells what to show even when the stream has
+// no file name. Kinds without a class of their own use the first one.
 
 #include "core/file_type.h"
 #include "core/win.h"

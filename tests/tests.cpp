@@ -8,6 +8,7 @@
 #include "highlight/lexer.h"
 #include "shell/registration.h"
 #include "views/markdown_document.h"
+#include "views/table_document.h"
 #include "svg/svg_guard.h"
 #include "views/svg_process.h"
 #include "views/views.h"
@@ -586,6 +587,44 @@ void test_registration()
     ::RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());
 }
 
+[[nodiscard]] std::vector<std::vector<std::wstring>> cells_of(const TableDocument& table)
+{
+    std::vector<std::vector<std::wstring>> rows;
+    for (std::size_t row = 0; row < table.row_count(); ++row) {
+        rows.emplace_back();
+        for (std::uint32_t i = 0; i < table.cell_count(row); ++i) {
+            rows.back().emplace_back(table.cell(table.rows[row] + i));
+        }
+    }
+    return rows;
+}
+
+void test_tables()
+{
+    using Rows = std::vector<std::vector<std::wstring>>;
+    const auto parse = [](std::wstring_view text, std::optional<wchar_t> separator = std::nullopt) {
+        return cells_of(parse_table(text, separator));
+    };
+    CHECK(parse(L"a,b\n1,2\n") == (Rows{{L"a", L"b"}, {L"1", L"2"}}));
+    CHECK(parse(L"a,b\n\n,\n1") == (Rows{{L"a", L"b"}, {L""}, {L"", L""}, {L"1"}}));
+    CHECK(parse(L"\"a,\"\"b\"\"\",\"x\ny\"\n\"\",z") == (Rows{{L"a,\"b\"", L"x y"}, {L"", L"z"}}));
+    CHECK(parse(L"a;b\n1,5;2,5\n") == (Rows{{L"a", L"b"}, {L"1,5", L"2,5"}}));
+    CHECK(parse(L"sep=|\na,b|c") == (Rows{{L"a,b", L"c"}}));
+    CHECK(parse(L"a,b\tc", L'\t') == (Rows{{L"a,b", L"c"}}));
+    CHECK(parse(L"\"open,b\nc,d") == (Rows{{L"\"open", L"b"}, {L"c", L"d"}}));  // the quotation mark is not closed
+    CHECK(parse(L"").empty());
+    CHECK(parse_table(L"a,b\n1,2\n", {}).text == L"a\tb\n1\t2");
+    CHECK(parse_table(L"a,b\n1,2", {}).has_header);
+    CHECK(!parse_table(L"a,3\n1,2", {}).has_header);
+    CHECK(!parse_table(L"a,b", {}).has_header);
+    for (const wchar_t* number : {L"1", L"-1.5e-3", L"57,789", L"12 %", L".5", L"1 000,50"}) {
+        CHECK(is_number(number));
+    }
+    for (const wchar_t* text : {L"", L"-", L"2024-01-02", L"e5", L"1a", L"10:30"}) {
+        CHECK(!is_number(text));
+    }
+}
+
 void test_search()
 {
     using Matches = std::vector<std::uint32_t>;
@@ -725,6 +764,43 @@ void test_search_box(PreviewWindow& window)
     CHECK(search_edit(window) != nullptr);
     CHECK(window.selected_text() == L"three");
     press(window, VK_ESCAPE);
+}
+
+void repaint(const PreviewWindow& window)
+{
+    ::RedrawWindow(window.handle(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+}
+
+void test_table_view(PreviewWindow& window)
+{
+    std::string csv = "name,\"long name, quoted\",number\n";
+    for (int i = 1; i <= 2000; ++i) {
+        csv += "row " + std::to_string(i) + ",x," + std::to_string(i) + "\n";
+    }
+    window.show(preview_of(L"a.csv", csv));
+    repaint(window);
+    const auto click = [&window](int x, int y) {
+        ::SendMessageW(window.handle(), WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(x, y));
+        ::SendMessageW(window.handle(), WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+        return window.selected_text();
+    };
+    CHECK(click(70, 10) == L"name");
+    CHECK(click(60, 35) == L"row");
+    press(window, VK_NEXT);
+    press(window, VK_NEXT);
+    repaint(window);
+    CHECK(click(70, 10) == L"name");  // stays in place
+    CHECK(press(window, 'F', VK_CONTROL));
+    ::SetWindowTextW(search_edit(window), L"row 1999");
+    repaint(window);
+    CHECK(window.selected_text() == L"row 1999");
+    CHECK(::GetScrollPos(window.handle(), SB_VERT) > 10'000);
+    press(window, VK_ESCAPE);
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"name\tlong name, quoted\tnumber\r\nrow 1\tx\t1\r\n"));
+    CHECK(press(window, 'S'));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"name,\"long name"));
 }
 
 void test_source_view(PreviewWindow& window)
@@ -880,6 +956,7 @@ void test_window()
                 test_selection(window);
                 test_search_box(window);
                 test_source_view(window);
+                test_table_view(window);
                 test_failing_view(window);
                 test_context_menu(window);
                 report_search_speed(window);
@@ -973,6 +1050,7 @@ int main()
     test_hostile_svg();
     test_svg_guard();
     test_registration();
+    test_tables();
     test_search();
     test_window();
     test_random_input();

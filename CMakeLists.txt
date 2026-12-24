@@ -71,6 +71,8 @@ add_library(previewer_core STATIC
     src/views/message_view.cpp
     src/views/svg_process.cpp
     src/views/svg_view.cpp
+    src/views/table_document.cpp
+    src/views/table_view.cpp
     src/views/text_view.cpp
     src/views/view_factory.cpp)
 target_include_directories(previewer_core PUBLIC src)

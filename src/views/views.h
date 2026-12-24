@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,10 @@ namespace previewer {
                                                            std::shared_ptr<Graphics> graphics);
 
 [[nodiscard]] std::unique_ptr<DocumentView> make_markdown_view(std::wstring text, std::shared_ptr<Graphics> graphics);
+
+// Looks for the separator of the cells itself if none is given. Returns null if there are no cells.
+[[nodiscard]] std::unique_ptr<DocumentView> make_table_view(std::wstring_view text, std::optional<wchar_t> separator,
+                                                            bool truncated, std::shared_ptr<Graphics> graphics);
 
 // Returns null if the text is not a usable SVG.
 [[nodiscard]] std::unique_ptr<DocumentView> make_svg_view(std::wstring_view text);

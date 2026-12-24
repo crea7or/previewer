@@ -53,7 +53,7 @@ IFACEMETHODIMP PreviewHandler::SetRect(const RECT* bounds) noexcept
 Preview PreviewHandler::load_document(const std::shared_ptr<Graphics>& graphics) const
 {
     FileType type = class_->fallback;
-    if (const auto named = find_file_type(stream_name(*stream_.Get())); named && named->kind == type.kind) {
+    if (const auto named = find_file_type(stream_name(*stream_.Get())); named && &class_for(named->kind) == class_) {
         type = *named;
     }
     StreamContent content = read_stream(*stream_.Get(), size_limit(type.kind));

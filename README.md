@@ -1,6 +1,6 @@
 # Previewer
 
-Fast previews of Markdown, SVG and source code in the Windows Explorer preview pane.
+Fast previews of Markdown, SVG, tables and source code in the Windows Explorer preview pane.
 Select a file, press `Alt+P`, and read it without opening anything.
 
 ![A Markdown file in the preview](docs/markdown.png)
@@ -36,6 +36,7 @@ pane and end `prevhost.exe` in Task Manager.
 |---|---|
 | Markdown (GitHub flavour) | `.md` `.markdown` `.mdown` `.mkd` |
 | SVG | `.svg` |
+| Tables | `.csv` `.tsv` |
 | C, C++ | `.c` `.h` `.cpp` `.cc` `.cxx` `.hpp` `.hh` `.hxx` `.inl` `.ipp` `.ixx` `.cppm` |
 | C# | `.cs` `.csx` |
 | Java, Go, Rust | `.java` `.go` `.rs` |
@@ -67,7 +68,7 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
 | `Ctrl` + `C`, `Ctrl` + `Insert` | Copy |
 | `Ctrl` + `F` | Search; `Enter` or `F3` for the next match, with `Shift` for the previous one |
 | `Esc` | Close the search box, or clear the selection |
-| `S` | Markdown, SVG: switch between the formatted view and the source |
+| `S` | Markdown, SVG, tables: switch between the formatted view and the source |
 | `B` | SVG: light or dark background |
 
 ## Known limits

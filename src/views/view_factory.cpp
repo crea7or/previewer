@@ -23,7 +23,8 @@ std::size_t size_limit(DocumentKind kind) noexcept
     switch (kind) {
     case DocumentKind::markdown: return 10 * mebibyte;
     case DocumentKind::svg: return 32 * mebibyte;
-    case DocumentKind::source: break;
+    case DocumentKind::source:
+    case DocumentKind::table: break;
     }
     return 16 * mebibyte;
 }
@@ -49,15 +50,18 @@ Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool tr
         view = make_markdown_view(*text, graphics);
     } else if (type.kind == DocumentKind::svg && !truncated) {
         view = make_svg_view(*text);
+    } else if (type.kind == DocumentKind::table) {
+        const auto separator = type.extension == L".tsv" ? std::optional{L'\t'} : std::nullopt;
+        view = make_table_view(*text, separator, truncated, graphics);
     }
     if (!view) {
         // Also the fallback for broken or oversized Markdown and SVG.
         return Preview{.view = make_text_view(std::move(*text), type.language, truncated, std::move(graphics))};
     }
     // Keep the bytes, not the text: they need half the memory and most users never look at the source.
-    auto make_source = [language = type.language, graphics = std::move(graphics),
+    auto make_source = [language = type.language, truncated, graphics = std::move(graphics),
                         content = std::make_shared<const std::vector<std::byte>>(std::move(bytes))] {
-        return make_text_view(decode_text(*content).value_or(std::wstring{}), language, false, graphics);
+        return make_text_view(decode_text(*content).value_or(std::wstring{}), language, truncated, graphics);
     };
     return Preview{.view = std::move(view), .make_source = std::move(make_source)};
 }

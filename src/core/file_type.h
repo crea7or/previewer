@@ -9,7 +9,7 @@
 
 namespace previewer {
 
-enum class DocumentKind : std::uint8_t { source, markdown, svg };
+enum class DocumentKind : std::uint8_t { source, markdown, svg, table };
 
 enum class Language : std::uint8_t {
     plain,

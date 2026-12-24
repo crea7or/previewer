@@ -450,7 +450,9 @@ TextRange PreviewWindow::selection() const noexcept
 std::size_t PreviewWindow::position_under(POINT point) const
 {
     const double pixels = static_cast<double>(scale());
-    return page_.view->position_at(page_.x + point.x / pixels, page_.y + point.y / pixels);
+    const double y = point.y / pixels;
+    const bool on_header = y < static_cast<double>(page_.view->header_height());
+    return page_.view->position_at(page_.x + point.x / pixels, on_header ? y : page_.y + y);
 }
 
 void PreviewWindow::select(TextRange range)
@@ -615,7 +617,8 @@ void PreviewWindow::reveal(TextRange range)
     const Viewport view = viewport();
     const double width = static_cast<double>(view.width);
     const double height = static_cast<double>(view.height);
-    const double covered = search_ ? static_cast<double>(SearchBar::bottom / page_.zoom) : 0.0;
+    const double covered = static_cast<double>(
+        std::max(page_.view->header_height(), search_ ? SearchBar::bottom / page_.zoom : 0.0F));
     constexpr double left_side = 80.0;  // room for the line numbers
     constexpr double right_side = 16.0;
     const double right = std::max(place.x, end.x) + right_side;  // a wrapped match can end further left
@@ -646,7 +649,7 @@ bool PreviewWindow::open_search(const std::wstring& query)
                             selected.find(L'\n') == std::wstring_view::npos;
         initial = usable ? std::wstring{selected} : query_;
     }
-    search_origin_ = selection().empty() ? page_.view->position_at(page_.x, page_.y) : selection().begin;
+    search_origin_ = selection().empty() ? page_.view->position_at(page_.x, page_.y + static_cast<double>(page_.view->header_height())) : selection().begin;
     if (selection().empty()) {
         select(TextRange{search_origin_, search_origin_});
     }

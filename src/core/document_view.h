@@ -84,6 +84,10 @@ public:
     // keeps the content now at `y` at the top.
     virtual double layout(float width, float height, double y) = 0;
 
+    // Height of a header that stays in place and covers the top of the viewport. For position_at()
+    // it is always at the top of the document.
+    [[nodiscard]] virtual float header_height() const noexcept { return 0.0F; }
+
     // True if the layout width shrinks as the user zooms in (text that wraps).
     [[nodiscard]] virtual bool reflows_on_zoom() const noexcept { return false; }
 
