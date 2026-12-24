@@ -1,8 +1,10 @@
 # Turns the previewer on, or off with -Remove, for the current user. No administrator rights.
 param([switch]$Remove)
 $ErrorActionPreference = 'Stop'
-$dll = Join-Path (Split-Path $PSScriptRoot) 'dist\previewer.dll'
-if (-not (Test-Path $dll)) { throw "$dll is missing. Run scripts\build.ps1 first." }
+# Next to this script in a finished build, in dist\ in the source folder.
+$dll = Join-Path $PSScriptRoot 'previewer.dll'
+if (-not (Test-Path $dll)) { $dll = Join-Path (Split-Path $PSScriptRoot) 'dist\previewer.dll' }
+if (-not (Test-Path $dll)) { throw "$dll is missing. Run scripts\build.cmd first." }
 
 $arguments = @('/s')
 if ($Remove) { $arguments += '/u' }

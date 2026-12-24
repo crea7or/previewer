@@ -3,7 +3,7 @@
   "configurePresets": [
     {
       "name": "base", "hidden": true, "generator": "Ninja",
-      "binaryDir": "R:/previewer-build/${presetName}",
+      "binaryDir": "${sourceDir}/build/${presetName}",
       "installDir": "${sourceDir}/dist",
       "cacheVariables": { "CMAKE_CXX_COMPILER": "cl", "CMAKE_C_COMPILER": "cl" }
     },

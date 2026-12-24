@@ -13,7 +13,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Static runtime: prevhost.exe then needs no redistributable.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_options(/utf-8 /guard:cf)
-add_link_options(/guard:cf $<$<CONFIG:RelWithDebInfo>:/OPT:REF> $<$<CONFIG:RelWithDebInfo>:/OPT:ICF> $<$<CONFIG:RelWithDebInfo>:/INCREMENTAL:NO>)
+add_link_options(/guard:cf /PDBALTPATH:%_PDB% $<$<CONFIG:RelWithDebInfo>:/OPT:REF> $<$<CONFIG:RelWithDebInfo>:/OPT:ICF> $<$<CONFIG:RelWithDebInfo>:/INCREMENTAL:NO>)
 
 # --- third party -----------------------------------------------------------
 add_library(md4c STATIC third_party/md4c/md4c.c third_party/md4c/entity.c)
@@ -105,8 +105,10 @@ add_test(NAME previewer_tests COMMAND previewer_tests)
 
 install(TARGETS previewer previewer_svg RUNTIME DESTINATION .)
 install(TARGETS preview_host RUNTIME DESTINATION .)
+install(FILES scripts/register.cmd scripts/unregister.cmd scripts/register.ps1 DESTINATION .)
 
 # The licences ask for their text next to the programs.
+install(FILES LICENSE DESTINATION licenses RENAME previewer.txt)
 install(FILES third_party/md4c/LICENSE.md DESTINATION licenses RENAME md4c.txt)
 install(FILES third_party/lunasvg/LICENSE DESTINATION licenses RENAME lunasvg.txt)
 install(FILES third_party/lunasvg/plutovg/LICENSE DESTINATION licenses RENAME plutovg.txt)

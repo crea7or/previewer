@@ -1,7 +1,36 @@
 # Previewer
 
-Fast file previews for the Windows Explorer preview pane (`Alt+P`). A native C++20 DLL
-with no browser engine and no runtime to install.
+Fast previews of Markdown, SVG and source code in the Windows Explorer preview pane.
+Select a file, press `Alt+P`, and read it without opening anything.
+
+![A Markdown file in the preview](docs/markdown.png)
+
+| Source code | SVG |
+|---|---|
+| ![Highlighted C++ code](docs/code.png) | ![An SVG drawing](docs/svg.png) |
+
+- **Fast.** Native C++ and Direct2D. No browser engine, nothing else to install.
+- **More than a picture.** Search, select and copy text, zoom, and switch between the formatted
+  view and the source.
+- **Private.** Nothing is downloaded or sent. Files on the web that a document refers to are not loaded.
+- **Careful with unknown files.** SVGs are drawn in a separate process with time and memory limits.
+- **Light and dark**, following the Windows setting.
+
+## Install
+
+Needs 64-bit Windows 10 or 11 on an Intel or AMD processor. No administrator rights.
+
+1. Download `previewer-x64.zip` from [Releases](../../releases) and extract it to a folder where it can stay.
+2. Double-click `register.cmd`.
+3. Select a file in Explorer and press `Alt+P`.
+
+The programs are not signed, so Windows may ask for confirmation.
+
+**Update:** run `unregister.cmd`, replace the files, run `register.cmd`. **Remove or move:** run
+`unregister.cmd` first; it restores the previews you had before. If files are in use, close the preview
+pane and end `prevhost.exe` in Task Manager.
+
+## Supported files
 
 | Format | Extensions |
 |---|---|
@@ -23,27 +52,11 @@ with no browser engine and no runtime to install.
 | CMake | `CMakeLists.txt` `.cmake` |
 | Plain text | `.txt` `.text` `.log` |
 
-`.html` and `.htm` are left to Windows, which shows the rendered page. HTML code blocks in
-Markdown are highlighted.
-
-## Build and install
-
-Needs Visual Studio 2022 with the C++ workload. Build output goes to `R:\previewer-build`
-(change `binaryDir` in `CMakePresets.json` if you have no `R:` drive), the result to `dist\`.
-
-    scripts\build.cmd         build, test and copy to dist\
-    scripts\register.cmd      on, for the current user
-    scripts\unregister.cmd    off; restores the handlers it replaced
-
-Run `register.cmd` again after an update that adds or fixes file types.
-
-Double-click them or run them from any terminal. They start the `.ps1` scripts next to them
-and pass arguments on, for example `scripts\build.cmd -Preset debug`.
-
-Explorer keeps the DLL loaded in `prevhost.exe`. If a rebuild cannot overwrite it, close the
-preview pane and end `prevhost.exe` in Task Manager.
+`.html` and `.htm` are left to Windows, which shows the rendered page.
 
 ## Keys
+
+Click in the preview first, so that it gets the keys. Right-click for a menu of these commands.
 
 | Key | Action |
 |---|---|
@@ -57,25 +70,35 @@ preview pane and end `prevhost.exe` in Task Manager.
 | `S` | Markdown, SVG: switch between the formatted view and the source |
 | `B` | SVG: light or dark background |
 
-Click in the preview first, so that it gets the keys. Right-click for a menu of these commands.
-
-## Try it without installing
-
-    dist\preview_host.exe samples\demo.md
-    dist\preview_host.exe samples\sample.svg --dark --png out.png
-
-SVG files are drawn by `previewer_svg.exe`, which must stay next to the DLL. A file that crashes it,
-or needs more than 5 seconds or 768 MB, is shown as source.
-
-`preview_host` loads the DLL as Explorer does. `--stress N` checks for leaks.
-
 ## Known limits
 
+- Recent Windows updates block the preview of files marked as downloaded from the internet, for every
+  previewer. To allow one you trust: right-click, Properties, Unblock. You may have to sign in again.
 - Images linked from Markdown are not shown, only embedded `data:` ones: Explorer gives a
-  handler the file's content, not its folder, and nothing is downloaded.
-- SVG: the CSS `font:` shorthand, filters and scripts are not supported by lunasvg.
+  previewer the file's content, not its folder.
+- SVG: the CSS `font:` shorthand, filters and scripts are not supported. Drawings that need more than
+  5 seconds or 768 MB show their source. Text in a drawing cannot be selected; press `S` for the source.
 - `.ts` is also a video format. Video files get a short notice instead of a preview.
-- Very complex SVGs that exceed those limits show their source instead of a picture.
-- Text in an SVG image cannot be selected or searched; press `S` for its source.
 
-Licences: [third_party/README.md](third_party/README.md).
+## Build it yourself
+
+Needs Visual Studio 2022 with the "Desktop development with C++" workload.
+
+    scripts\build.cmd             build, test and copy to dist\
+    scripts\build.cmd -Package    also make build\previewer-x64.zip
+    scripts\register.cmd          turn on the version in dist\
+    scripts\unregister.cmd        turn it off
+
+Set the environment variable `PREVIEWER_BUILD_DIR` to keep build files in another folder than `build\`.
+
+To see a preview without installing it:
+
+    dist\preview_host.exe samples\demo.md
+    dist\preview_host.exe samples\sample.svg --dark --png picture.png
+
+`preview_host` loads the DLL as Explorer does; run it without arguments for all options.
+
+## License
+
+[MIT](LICENSE). Previewer contains [md4c, lunasvg and plutovg](third_party/README.md); their licence
+texts are in the `licenses` folder of each build.
