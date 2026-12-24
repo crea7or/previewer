@@ -140,7 +140,7 @@ constexpr auto no_variables = [] { return false; };
 // At "$(": moves past the matching parenthesis, or past "$(" if the line has none.
 void skip_substitution(LineScanner& scanner) noexcept
 {
-    const auto rest = scanner.rest();
+    const auto rest = scanner.may_search() ? scanner.rest() : std::wstring_view{};
     int depth = 0;
     for (std::size_t i = 1; i < rest.size(); ++i) {
         if (rest[i] == L'(') {
@@ -150,6 +150,7 @@ void skip_substitution(LineScanner& scanner) noexcept
             return;
         }
     }
+    scanner.search_failed();
     scanner.advance(2);
 }
 
@@ -379,7 +380,7 @@ private:
 class ShellLexer {
 public:
     ShellLexer(LineScanner scanner, LexState state) noexcept
-        : scanner_{scanner}, state_{state}, begin_{scanner.position()}
+        : scanner_{scanner}, state_{state}, begin_{scanner.position()}, arithmetic_checked_{begin_}
     {
     }
 
@@ -483,12 +484,22 @@ private:
         }
     }
 
+    // Whether there is a "((" before the current position. Looks at each character once.
+    [[nodiscard]] bool is_after_arithmetic() noexcept
+    {
+        const std::size_t position = scanner_.position();
+        for (; !has_arithmetic_ && arithmetic_checked_ + 1 < position; ++arithmetic_checked_) {
+            has_arithmetic_ = scanner_.text().substr(arithmetic_checked_, 2) == L"((";
+        }
+        return has_arithmetic_;
+    }
+
     // <<END, <<-END or << 'END'. The text starts on the next line.
     void lex_here_mark()
     {
-        const auto before = scanner_.text().substr(begin_, scanner_.position() - begin_);
+        const bool is_shift = is_after_arithmetic();
         scanner_.advance(2);
-        if (scanner_.peek() == L'<' || before.find(L"((") != std::wstring_view::npos) {
+        if (scanner_.peek() == L'<' || is_shift) {
             scanner_.advance();  // a here-string or a shift
             return;
         }
@@ -555,6 +566,8 @@ private:
     LexState state_;
     LexState next_;  // a here-document that starts after this line
     std::size_t begin_;
+    std::size_t arithmetic_checked_;  // the line up to here has no "(("
+    bool has_arithmetic_ = false;
     std::size_t assigned_ = static_cast<std::size_t>(-1);  // where the value of an assignment starts
     bool expects_command_ = true;
 };
@@ -945,15 +958,18 @@ private:
             return false;
         }
         const auto rest = scanner_.rest();
-        const auto open = rest.find_first_of(L"{<", 1);
-        if (open == std::wstring_view::npos || !std::ranges::all_of(rest.substr(1, open - 1), is_upper)) {
+        std::size_t open = 1;
+        while (open < rest.size() && is_upper(rest[open])) {
+            ++open;
+        }
+        if (open == rest.size() || (rest[open] != L'{' && rest[open] != L'<')) {
             scanner_.advance();
             return true;
         }
         const wchar_t opener = rest[open];
         const wchar_t closer = opener == L'{' ? L'}' : L'>';
         int depth = 0;
-        for (std::size_t i = open; i < rest.size(); ++i) {
+        for (std::size_t i = open; scanner_.may_search() && i < rest.size(); ++i) {
             if (rest[i] == opener) {
                 ++depth;
             } else if (rest[i] == closer && --depth == 0) {
@@ -961,6 +977,7 @@ private:
                 return true;
             }
         }
+        scanner_.search_failed();
         scanner_.advance(open + 1);
         return true;
     }

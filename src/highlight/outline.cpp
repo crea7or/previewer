@@ -190,14 +190,17 @@ private:
 
     void next_statement() noexcept { statement_ = Statement{.start = position_ + 1}; }
 
-    [[nodiscard]] wchar_t previous_character(std::size_t position) const noexcept
+    // The last visible character before a position. Positions only grow, so each character is looked at once.
+    [[nodiscard]] wchar_t previous_character(std::size_t position) noexcept
     {
-        while (position > 0) {
-            if (!is_space(code_[--position])) {
-                return code_[position];
+        for (std::size_t i = position; i > visible_checked_; --i) {
+            if (!is_space(code_[i - 1])) {
+                last_visible_ = code_[i - 1];
+                break;
             }
         }
-        return L'\0';
+        visible_checked_ = position;
+        return last_visible_;
     }
 
     void read_word()
@@ -270,6 +273,9 @@ private:
     // template <class T> would look like a class.
     void skip_template_parameters() noexcept
     {
+        if (wasted_ > 16 * code_.size()) {
+            return;  // a file made of templates that do not end
+        }
         std::size_t position = position_;
         while (position < code_.size() && is_space(code_[position])) {
             ++position;
@@ -286,6 +292,7 @@ private:
                 return;
             }
         }
+        wasted_ += position - position_;
     }
 
     // Outside of parentheses.
@@ -337,7 +344,7 @@ private:
         }
     }
 
-    [[nodiscard]] bool ends_with_line() const noexcept
+    [[nodiscard]] bool ends_with_line() noexcept
     {
         if (grammar_.lines_end) {
             return true;
@@ -380,16 +387,15 @@ private:
             return;
         }
         now.function = name;
-        now.is_declaration = static_cast<std::size_t>(name.data() - code_.data()) >
-                             first_character(now.start);
+        skip_leading_spaces();
+        now.is_declaration = static_cast<std::size_t>(name.data() - code_.data()) > now.start;
     }
 
-    [[nodiscard]] std::size_t first_character(std::size_t position) const noexcept
+    void skip_leading_spaces() noexcept
     {
-        while (position < code_.size() && is_space(code_[position])) {
-            ++position;
+        while (statement_.start < code_.size() && is_space(code_[statement_.start])) {
+            ++statement_.start;
         }
-        return position;
     }
 
     [[nodiscard]] std::wstring_view name_before(std::size_t end) const noexcept
@@ -505,7 +511,7 @@ private:
     }
 
     // Foo::Foo() : a_{1}, b_{2} { }  Only the last brace starts the body.
-    [[nodiscard]] bool is_member_initializer() const noexcept
+    [[nodiscard]] bool is_member_initializer() noexcept
     {
         const wchar_t previous = previous_character(position_);
         return language_ == Language::cpp && (is_word(previous) || previous == L'>');
@@ -549,9 +555,10 @@ private:
         next_statement();
     }
 
-    [[nodiscard]] std::wstring_view first_word() const noexcept
+    [[nodiscard]] std::wstring_view first_word() noexcept
     {
-        const std::size_t start = first_character(statement_.start);
+        skip_leading_spaces();
+        const std::size_t start = statement_.start;
         std::size_t end = start;
         while (end < code_.size() && is_word(code_[end])) {
             ++end;
@@ -563,6 +570,9 @@ private:
     Grammar grammar_;
     std::wstring_view code_;
     std::size_t position_ = 0;
+    std::size_t visible_checked_ = 0;  // see previous_character()
+    wchar_t last_visible_ = L'\0';
+    std::size_t wasted_ = 0;  // characters read in vain
     Statement statement_;
     std::vector<Scope> scopes_;
     std::vector<Symbol> symbols_;

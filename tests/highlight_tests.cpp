@@ -439,6 +439,56 @@ def main(): pass
     CHECK(!has_symbols(Language::plain));
 }
 
+// Lines and files made of one piece that looks like the start of something. Each of them took time
+// proportional to the square of its length.
+void test_hostile_repetition()
+{
+    struct Case {
+        Language language;
+        std::wstring_view start;
+        std::wstring_view piece;
+        std::wstring_view end = {};
+    };
+    constexpr std::size_t length = 200'000;
+    const auto check = [](const Case& hostile, auto action) {
+        std::wstring text{hostile.start};
+        while (text.size() < length) {
+            text += hostile.piece;
+        }
+        text += hostile.end;
+        const auto start = std::chrono::steady_clock::now();
+        action(text);
+        const std::chrono::duration<double> time = std::chrono::steady_clock::now() - start;
+        CHECK(time.count() < 2.0);
+        if (time.count() >= 2.0) {
+            std::printf("Slow: language %d, \"%ls\"\n", static_cast<int>(hostile.language),
+                        std::wstring{hostile.piece}.c_str());
+        }
+    };
+    using enum Language;
+    for (const Case& hostile : {Case{csharp, L"", L"@"}, Case{csharp, L"", L"$@"}, Case{cpp, L"", L"R\"\""},
+                                Case{javascript, L"", L"/["}, Case{css, L"a{--x:", L":", L";}"},
+                                Case{cmake, L"", L"$"}, Case{cmake, L"", L"$<"}, Case{shell, L"\"", L"$("},
+                                Case{shell, L"", L"<< "}, Case{powershell, L"\"", L"$("}}) {
+        check(hostile, [&](const std::wstring& text) { static_cast<void>(lex(hostile.language, text)); });
+    }
+    for (const Case& hostile : {Case{javascript, L"class A { x =", L"\n", L"1 }"}, Case{cpp, L"", L"template <"}}) {
+        check(hostile, [&](const std::wstring& text) { static_cast<void>(find_symbols(hostile.language, text)); });
+    }
+
+    std::wstring ticks = L"x ";  // no two runs of the same length
+    for (std::size_t run = 1; run <= 1000; ++run) {
+        ticks += std::wstring(run, L'`') + L' ';
+    }
+    check(Case{markdown, ticks, L"y"}, [](const std::wstring& text) { static_cast<void>(lex(Language::markdown, text)); });
+
+    // What stops such searches must not change ordinary code.
+    CHECK(has(csharp, L"var @class = $@\"a\"\"b\";", L"$@\"a\"\"b\"", TokenKind::string));
+    CHECK(has(cpp, L"R\"0123456789abcdef(x)0123456789abcdef\"", L"R\"0123456789abcdef(x)0123456789abcdef\"", TokenKind::string));
+    CHECK(has(cmake, L"set(A $ENV{HOME}/x)", L"$ENV{HOME}", TokenKind::attribute));
+    CHECK(!has(shell, L"echo $((1 << END))", L"END", TokenKind::string));
+}
+
 void report_speed()
 {
     std::wstring source;
@@ -475,6 +525,7 @@ void run_highlight_tests()
     test_contrast_theme();
     test_css_colors();
     test_brackets();
+    test_hostile_repetition();
     report_speed();
 }
 

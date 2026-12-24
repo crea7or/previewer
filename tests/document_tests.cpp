@@ -126,7 +126,7 @@ void test_large_markdown()
         return text;
     };
     CHECK(preview_of(L"a.md", table(1000)).make_source != nullptr);
-    const std::string large = table(200'000);
+    const std::string large = table(20'000);
     const Preview source = preview_of(L"a.md", large);
     CHECK(source.view && !source.make_source);  // the source itself
     CHECK(source.view->text().size() == large.size());

@@ -145,7 +145,7 @@ private:
         const std::size_t start = scanner_.position();
         scanner_.skip_while(is_tick);
         const std::size_t after = scanner_.position();
-        while (!scanner_.done()) {
+        while (scanner_.may_search() && !scanner_.done()) {
             scanner_.skip_while([](wchar_t ch) { return ch != L'`'; });
             const std::size_t run = scanner_.position();
             scanner_.skip_while(is_tick);
@@ -155,6 +155,7 @@ private:
             }
         }
         scanner_.move_to(after);
+        scanner_.search_failed();
     }
 
     void continue_comment(std::size_t start)

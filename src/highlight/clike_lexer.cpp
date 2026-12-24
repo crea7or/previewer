@@ -376,9 +376,9 @@ private:
             lex_quote(start, next);
             return true;
         }
-        const auto delimiter = scanner_.rest().substr(1);
-        const auto length = delimiter.find(L'(');
-        if (length == std::wstring_view::npos || length > 16) {
+        constexpr std::size_t max_delimiter = 16;
+        const auto length = scanner_.rest().substr(1, max_delimiter + 1).find(L'(');
+        if (length == std::wstring_view::npos) {
             lex_quote(start, next);
             return true;
         }
@@ -397,7 +397,10 @@ private:
         const auto rest = scanner_.rest();
         const auto open = rest.find_first_not_of(L"$@");
         if (open == std::wstring_view::npos || rest[open] != L'"') {
-            return false;
+            // No string starts at the other signs either; a '$' can begin a name.
+            const auto at = rest.substr(0, open).rfind(L'@');
+            scanner_.advance(at == std::wstring_view::npos ? 0 : at + 1);
+            return at != std::wstring_view::npos;
         }
         const auto after = rest.find_first_not_of(L'"', open);
         const std::size_t quotes = (after == std::wstring_view::npos ? rest.size() : after) - open;
@@ -572,6 +575,9 @@ private:
     // Consumes a regular expression literal; leaves the scanner alone if it is a division.
     [[nodiscard]] bool lex_regex()
     {
+        if (!scanner_.may_search()) {
+            return false;
+        }
         const std::size_t start = scanner_.position();
         bool in_class = false;
         scanner_.advance();
@@ -589,6 +595,7 @@ private:
             }
         }
         scanner_.move_to(start);
+        scanner_.search_failed();
         return false;
     }
 

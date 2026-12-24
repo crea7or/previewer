@@ -79,6 +79,11 @@ public:
         return false;
     }
 
+    // For searches through the rest of the line that change nothing if they fail. A line made of failing
+    // searches would take time proportional to the square of its length, so there are only a few.
+    [[nodiscard]] bool may_search() const noexcept { return failed_searches_ < max_failed_searches; }
+    void search_failed() noexcept { ++failed_searches_; }
+
     // Adds a token from `start` to the current position.
     void emit(std::size_t start, TokenKind kind) { emit(start, position_, kind); }
 
@@ -104,9 +109,12 @@ public:
     }
 
 private:
+    static constexpr unsigned max_failed_searches = 16;
+
     std::wstring_view text_;
     std::size_t position_;
     std::size_t end_;
+    unsigned failed_searches_ = 0;
     std::vector<Token>* tokens_;
 };
 

@@ -103,15 +103,17 @@ private:
     }
 
     // "color: red" is a declaration, "a:hover {" a nested selector.
-    [[nodiscard]] bool is_declaration() const noexcept
+    [[nodiscard]] bool is_declaration() noexcept
     {
         const auto rest = scanner_.rest();
         const auto colon = std::ranges::find_if_not(rest, is_space);
         if (colon == rest.end() || *colon != L':') {
             return false;
         }
-        const auto stop = rest.find_first_of(L"{;}");
-        return stop == std::wstring_view::npos || rest[stop] != L'{';
+        if (!next_stop_ || *next_stop_ < scanner_.position()) {
+            next_stop_ = scanner_.position() + std::min(rest.find_first_of(L"{;}"), rest.size());
+        }
+        return *next_stop_ >= scanner_.end() || scanner_.text()[*next_stop_] != L'{';
     }
 
     void lex_punctuation(wchar_t ch) noexcept
@@ -136,6 +138,7 @@ private:
 
     LineScanner scanner_;
     LexState state_;
+    std::optional<std::size_t> next_stop_;  // the next of "{;}", or the end of the line
 };
 
 }  // namespace
