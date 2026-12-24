@@ -37,6 +37,9 @@ Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool tr
     const auto message = [&graphics](const wchar_t* text) {
         return Preview{.view = make_message_view(text, graphics)};
     };
+    if (bytes.empty()) {
+        return message(L"This file is empty.");
+    }
     if (type.language == Language::typescript && is_transport_stream(bytes)) {
         return message(L"This is a video file (MPEG transport stream), not TypeScript.");
     }
@@ -51,7 +54,7 @@ Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool tr
     if (!text) {
         return Preview{.view = make_hex_view(bytes, truncated, std::move(graphics))};
     }
-    if (text->empty()) {
+    if (text->empty()) {  // only a byte order mark
         return message(L"This file is empty.");
     }
     std::unique_ptr<DocumentView> view;

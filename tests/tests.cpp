@@ -1274,6 +1274,11 @@ void test_source_view(PreviewWindow& window)
     window.show(preview_of(L"a.psd", "not an image"));  // shows the bytes
     press(window, 'A', VK_CONTROL);
     CHECK(window.selected_text().starts_with(L"6E 6F 74"));
+    for (const auto* name : {L"a.qoi", L"a.bin", L"a.svg", L"a.csv", L"a.c"}) {
+        const auto empty = preview_of(name, "");  // a message, not a dump without bytes
+        CHECK(empty.view && empty.view->text().empty());
+        CHECK(!empty.make_source);
+    }
     window.show(preview_of(L"a.c", "int a;"));
     CHECK(!press(window, 'S'));
 }
