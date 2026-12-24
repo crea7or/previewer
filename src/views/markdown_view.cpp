@@ -841,12 +841,24 @@ private:
     std::size_t first_visible_ = 0;
 };
 
+// Comments and definitions of links alone would give an empty page.
+[[nodiscard]] bool is_blank(const MarkdownDocument& document)
+{
+    return std::ranges::all_of(document.blocks, [](const Block& block) {
+        const bool has_text = std::ranges::any_of(
+            block.cells, [](const RichText& cell) { return cell.text.find_first_not_of(L" \n") != std::wstring::npos; });
+        return !has_text && block.kind != BlockKind::rule && block.kind != BlockKind::image &&
+               block.marker.kind == ListMarker::Kind::none;
+    });
+}
+
 }  // namespace
 
 std::unique_ptr<DocumentView> make_markdown_view(std::wstring text, std::shared_ptr<Graphics> graphics)
 {
     try {
-        return make_document_view(parse_markdown(text), std::move(graphics));
+        MarkdownDocument document = parse_markdown(text);
+        return is_blank(document) ? nullptr : make_document_view(std::move(document), std::move(graphics));
     } catch (const MarkdownTooLarge&) {
         return nullptr;
     }

@@ -133,6 +133,19 @@ void test_large_markdown()
     CHECK(source.view->text().size() == large.size());
 }
 
+// Without anything to show, the source is better than an empty page.
+void test_blank_markdown()
+{
+    for (const char* const text : {"<!-- only a comment -->", "   \n\n  \n", "[a]: https://example.com\n", "#\n"}) {
+        const Preview preview = preview_of(L"a.md", text);
+        CHECK(preview.view && !preview.make_source);
+        CHECK(preview.view->text().size() == std::string_view{text}.size());
+    }
+    for (const char* const text : {"---", "text", "- [ ] ", "![](data:image/png;base64,AAAA)"}) {
+        CHECK(preview_of(L"a.md", text).make_source != nullptr);
+    }
+}
+
 void test_markdown_autolinks()
 {
     const MarkdownDocument document = parse_markdown(L"See https://example.com/a. Or http://localhost:80/b!\n");
@@ -289,6 +302,7 @@ void run_document_tests()
     test_markdown();
     test_large_markdown();
     test_markdown_autolinks();
+    test_blank_markdown();
     test_tables();
     test_json_format();
     test_json_strings();
