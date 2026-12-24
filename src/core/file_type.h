@@ -1,6 +1,7 @@
 #pragma once
 // Maps file extensions and Markdown fence names to document kinds and languages.
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -10,7 +11,32 @@ namespace previewer {
 
 enum class DocumentKind : std::uint8_t { source, markdown, svg };
 
-enum class Language : std::uint8_t { plain, c, cpp, rust, javascript, typescript, html, css };
+enum class Language : std::uint8_t {
+    plain,
+    c,
+    cpp,
+    csharp,
+    java,
+    go,
+    rust,
+    javascript,
+    typescript,
+    python,
+    sql,
+    html,  // also SVG
+    css,
+    json,
+    xml,
+    yaml,
+    toml,
+    ini,
+    shell,
+    powershell,
+    batch,
+    cmake,
+    markdown,
+};
+inline constexpr std::size_t language_count = static_cast<std::size_t>(Language::markdown) + 1;
 
 struct FileType {
     std::wstring_view extension;  // lower case, with the dot

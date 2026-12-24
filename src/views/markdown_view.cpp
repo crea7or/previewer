@@ -4,6 +4,7 @@
 // Only heights are kept. DirectWrite layouts exist for the visible blocks alone.
 
 #include "core/error.h"
+#include "views/highlights.h"
 #include "views/image.h"
 #include "views/markdown_document.h"
 #include "views/views.h"
@@ -136,7 +137,7 @@ public:
         first_visible_ = first;
     }
 
-    void paint(ID2D1RenderTarget& target, const Viewport& viewport) const override
+    void paint(ID2D1RenderTarget& target, const Viewport& viewport, const Highlights& highlights) const override
     {
         if (!brushes_) {
             return;
@@ -145,7 +146,7 @@ public:
             const std::size_t index = first_visible_ + i;
             const auto top = static_cast<float>(positions_[index].top - viewport.y);
             paint_quotes(target, index, top);
-            paint_block(target, index, visible_[i], top);
+            paint_block(target, index, visible_[i], top, highlights);
         }
     }
 
@@ -183,7 +184,81 @@ public:
         return target.place < positions_.size() ? positions_[target.place].top : 0.0;
     }
 
+    // Blocks on lines of their own, table cells separated by tabs.
+    [[nodiscard]] std::wstring_view text() override
+    {
+        if (!pieces_.empty()) {
+            return text_;
+        }
+        for (std::size_t index = 0; index < document_.blocks.size(); ++index) {
+            const Block& block = document_.blocks[index];
+            for (std::size_t i = 0; i < block.cells.size(); ++i) {
+                if (!pieces_.empty()) {
+                    text_ += i > 0 ? L'\t' : L'\n';
+                }
+                pieces_.push_back(Piece{static_cast<std::uint32_t>(text_.size()), static_cast<std::uint32_t>(index),
+                                        static_cast<std::uint32_t>(i)});
+                text_ += block.cells[i].text;
+            }
+        }
+        return text_;
+    }
+
+    [[nodiscard]] std::size_t position_at(double x, double y) override
+    {
+        const std::size_t size = text().size();
+        const std::size_t index = block_at(y);
+        const std::size_t piece = first_piece(index);
+        if (index >= positions_.size() || piece >= pieces_.size()) {
+            return size;
+        }
+        if (y < positions_[index].top || document_.blocks[index].cells.empty()) {
+            return pieces_[piece].start;
+        }
+        const VisibleBlock block = visible_block(index);
+        const auto left = static_cast<float>(x);
+        std::size_t cell = 0;
+        while (cell + 1 < block.cells.size() && block.cells[cell + 1].x - cell_padding_x <= left) {
+            ++cell;
+        }
+        if (cell >= block.cells.size()) {
+            return pieces_[piece].start;
+        }
+        const CellLayout& hit = block.cells[cell];
+        const auto top = static_cast<float>(y - positions_[index].top) - hit.y;
+        return pieces_[piece + cell].start + std::min(offset_at(*hit.layout.Get(), left - hit.x, top),
+                                                      document_.blocks[index].cells[cell].text.size());
+    }
+
+    [[nodiscard]] DocumentRect locate(std::size_t position) override
+    {
+        static_cast<void>(text());
+        if (pieces_.empty()) {
+            return {};
+        }
+        const auto next = std::ranges::upper_bound(pieces_, position, {}, &Piece::start);
+        const Piece& piece = *std::prev(next);  // the first piece starts at 0
+        measure_through(piece.block);
+        const VisibleBlock block = visible_block(piece.block);
+        if (piece.cell >= block.cells.size()) {
+            return {};
+        }
+        const CellLayout& cell = block.cells[piece.cell];
+        float x = 0.0F;
+        float y = 0.0F;
+        DWRITE_HIT_TEST_METRICS hit{};
+        check(cell.layout->HitTestTextPosition(static_cast<UINT32>(position - piece.start), FALSE, &x, &y, &hit));
+        return {static_cast<double>(cell.x + x), positions_[piece.block].top + static_cast<double>(cell.y + y),
+                hit.width, hit.height};
+    }
+
 private:
+    // A paragraph, code block or table cell in text_.
+    struct Piece {
+        std::uint32_t start = 0;
+        std::uint32_t block = 0;
+        std::uint32_t cell = 0;
+    };
     struct Position {
         double top = 0.0;
         float height = 0.0F;
@@ -205,6 +280,18 @@ private:
         DecodedImage source;
         ComPtr<ID2D1Bitmap> bitmap;
     };
+
+    // Index of the first piece of a block, or of the next block that has one.
+    [[nodiscard]] std::size_t first_piece(std::size_t block) const noexcept
+    {
+        return static_cast<std::size_t>(std::ranges::lower_bound(pieces_, block, {}, &Piece::block) - pieces_.begin());
+    }
+
+    [[nodiscard]] VisibleBlock visible_block(std::size_t index)
+    {
+        const bool cached = index >= first_visible_ && index - first_visible_ < visible_.size();
+        return cached ? visible_[index - first_visible_] : make_visible(index);
+    }
 
     // --- measuring ---------------------------------------------------------
 
@@ -428,18 +515,8 @@ private:
 
     static void add_code_boxes(CellLayout& cell, const TextSpan& span)
     {
-        UINT32 count = 0;
-        const HRESULT query =
-            cell.layout->HitTestTextRange(span.start, span.length, 0.0F, 0.0F, nullptr, 0, &count);
-        if (query != E_NOT_SUFFICIENT_BUFFER) {
-            check(query);
-            return;
-        }
-        std::vector<DWRITE_HIT_TEST_METRICS> hits(count);
-        check(cell.layout->HitTestTextRange(span.start, span.length, 0.0F, 0.0F, hits.data(), count, &count));
-        for (const auto& hit : hits) {
-            cell.code_boxes.push_back(
-                D2D1::RectF(hit.left - 2.0F, hit.top + 1.0F, hit.left + hit.width + 2.0F, hit.top + hit.height - 1.0F));
+        for (const D2D1_RECT_F& box : boxes_of(*cell.layout.Get(), TextRange{span.start, span.start + span.length})) {
+            cell.code_boxes.push_back(D2D1::RectF(box.left - 2.0F, box.top + 1.0F, box.right + 2.0F, box.bottom - 1.0F));
         }
     }
 
@@ -465,7 +542,8 @@ private:
         }
     }
 
-    void paint_block(ID2D1RenderTarget& target, std::size_t index, const VisibleBlock& visible, float top) const
+    void paint_block(ID2D1RenderTarget& target, std::size_t index, const VisibleBlock& visible, float top,
+                     const Highlights& highlights) const
     {
         const Block& block = document_.blocks[index];
         const float left = page_margin + block.indent;
@@ -496,13 +574,22 @@ private:
         }
 
         paint_marker(target, block, visible, left, top);
-        for (const CellLayout& cell : visible.cells) {
+        const bool has_highlights = !highlights.selection.empty() || !highlights.matches.empty();
+        for (std::size_t i = 0; i < visible.cells.size(); ++i) {
+            const CellLayout& cell = visible.cells[i];
             const float y = top + cell.y;
             for (const D2D1_RECT_F& box : cell.code_boxes) {
                 target.FillRoundedRectangle(
                     D2D1::RoundedRect(D2D1::RectF(cell.x + box.left, y + box.top, cell.x + box.right, y + box.bottom),
                                       3.0F, 3.0F),
                     brushes[ThemeColor::code_background]);
+            }
+            if (has_highlights) {
+                // Somebody asked for the text to select or search in it, so the pieces are there.
+                const Piece& piece = pieces_[first_piece(index) + i];
+                paint_highlights(target, brushes, highlights, *cell.layout.Get(),
+                                 TextRange{piece.start, piece.start + block.cells[i].text.size()},
+                                 D2D1::Point2F(cell.x, y));
             }
             target.DrawTextLayout(D2D1::Point2F(cell.x, y), cell.layout.Get(), brushes[block.color],
                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
@@ -587,6 +674,9 @@ private:
     ComPtr<IDWriteTextFormat> table_header_format_;
     ComPtr<IDWriteTextFormat> code_format_;
     std::array<ComPtr<IDWriteTextFormat>, heading_sizes.size()> heading_formats_;
+
+    std::wstring text_;  // both made by text() when first needed
+    std::vector<Piece> pieces_;
 
     float width_ = 0.0F;
     std::vector<Position> positions_;  // of the blocks measured so far

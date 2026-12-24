@@ -139,7 +139,7 @@ public:
         drawn_ = viewport;
     }
 
-    void paint(ID2D1RenderTarget& target, const Viewport& viewport) const override
+    void paint(ID2D1RenderTarget& target, const Viewport& viewport, const Highlights&) const override
     {
         if (!bitmap_) {
             return;

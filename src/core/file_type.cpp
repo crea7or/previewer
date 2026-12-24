@@ -9,10 +9,10 @@ namespace {
 using enum DocumentKind;
 
 constexpr auto file_types = std::to_array<FileType>({
-    {L".md", markdown, Language::plain},
-    {L".markdown", markdown, Language::plain},
-    {L".mdown", markdown, Language::plain},
-    {L".mkd", markdown, Language::plain},
+    {L".md", markdown, Language::markdown},
+    {L".markdown", markdown, Language::markdown},
+    {L".mdown", markdown, Language::markdown},
+    {L".mkd", markdown, Language::markdown},
     {L".svg", svg, Language::html},
     {L".c", source, Language::c},
     {L".h", source, Language::cpp},
@@ -38,7 +38,53 @@ constexpr auto file_types = std::to_array<FileType>({
     {L".html", source, Language::html},
     {L".htm", source, Language::html},
     {L".css", source, Language::css},
+    {L".cs", source, Language::csharp},
+    {L".csx", source, Language::csharp},
+    {L".java", source, Language::java},
+    {L".go", source, Language::go},
+    {L".py", source, Language::python},
+    {L".pyw", source, Language::python},
+    {L".pyi", source, Language::python},
+    {L".sql", source, Language::sql},
+    {L".json", source, Language::json},
+    {L".jsonc", source, Language::json},
+    {L".json5", source, Language::json},
+    {L".geojson", source, Language::json},
+    {L".xml", source, Language::xml},
+    {L".xsd", source, Language::xml},
+    {L".xsl", source, Language::xml},
+    {L".xslt", source, Language::xml},
+    {L".xaml", source, Language::xml},
+    {L".csproj", source, Language::xml},
+    {L".vcxproj", source, Language::xml},
+    {L".props", source, Language::xml},
+    {L".targets", source, Language::xml},
+    {L".config", source, Language::xml},
+    {L".resx", source, Language::xml},
+    {L".yaml", source, Language::yaml},
+    {L".yml", source, Language::yaml},
+    {L".toml", source, Language::toml},
+    {L".ini", source, Language::ini},
+    {L".cfg", source, Language::ini},
+    {L".conf", source, Language::ini},
+    {L".properties", source, Language::ini},
+    {L".editorconfig", source, Language::ini},
+    {L".sh", source, Language::shell},
+    {L".bash", source, Language::shell},
+    {L".zsh", source, Language::shell},
+    {L".ps1", source, Language::powershell},
+    {L".psm1", source, Language::powershell},
+    {L".psd1", source, Language::powershell},
+    {L".bat", source, Language::batch},
+    {L".cmd", source, Language::batch},
+    {L".cmake", source, Language::cmake},
+    {L".txt", source, Language::plain},
+    {L".text", source, Language::plain},
+    {L".log", source, Language::plain},
 });
+
+// Known by its whole name; its extension belongs to plain text.
+constexpr FileType cmake_lists{L"CMakeLists.txt", source, Language::cmake};
 
 struct FenceName {
     std::wstring_view name;
@@ -48,13 +94,17 @@ struct FenceName {
 // Names that are not simply an extension without the dot.
 constexpr auto fence_names = std::to_array<FenceName>({
     {L"c++", Language::cpp},
+    {L"csharp", Language::csharp},
+    {L"c#", Language::csharp},
+    {L"golang", Language::go},
     {L"rust", Language::rust},
     {L"javascript", Language::javascript},
-    {L"json", Language::javascript},
-    {L"jsonc", Language::javascript},
     {L"typescript", Language::typescript},
-    {L"xml", Language::html},
-    {L"svg", Language::html},
+    {L"python", Language::python},
+    {L"shell", Language::shell},
+    {L"console", Language::shell},
+    {L"powershell", Language::powershell},
+    {L"batch", Language::batch},
 });
 
 constexpr wchar_t to_lower_ascii(wchar_t ch) noexcept
@@ -80,6 +130,10 @@ std::optional<FileType> find_file_type(std::wstring_view file_name) noexcept
     if (dot == std::wstring_view::npos || file_name[dot] != L'.') {
         return std::nullopt;
     }
+    const auto name = file_name.substr(file_name.find_last_of(L"/\\") + 1);  // npos + 1 is 0
+    if (equals_ignore_case(name, cmake_lists.extension)) {
+        return cmake_lists;
+    }
     const auto extension = file_name.substr(dot);
     const auto found = std::ranges::find_if(
         file_types, [&](const FileType& type) { return equals_ignore_case(type.extension, extension); });
@@ -94,7 +148,7 @@ Language language_from_fence(std::wstring_view name) noexcept
         }
     }
     for (const auto& type : file_types) {
-        if (type.kind == source && equals_ignore_case(type.extension.substr(1), name)) {
+        if (equals_ignore_case(type.extension.substr(1), name)) {
             return type.language;
         }
     }

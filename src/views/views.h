@@ -7,18 +7,18 @@
 
 #include <cstddef>
 #include <memory>
-#include <span>
 #include <string>
+#include <vector>
 
 namespace previewer {
 
 // Largest input read for a format, in bytes.
 [[nodiscard]] std::size_t size_limit(DocumentKind kind) noexcept;
 
-// `truncated` says the file was longer than size_limit(). Never returns null:
-// content that cannot be shown gives a view with an explanation.
-[[nodiscard]] std::unique_ptr<DocumentView> make_view(const FileType& type, std::span<const std::byte> bytes,
-                                                      bool truncated, std::shared_ptr<Graphics> graphics);
+// `truncated` says the file was longer than size_limit(). There is always a view:
+// content that cannot be shown gives one with an explanation.
+[[nodiscard]] Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool truncated,
+                                   std::shared_ptr<Graphics> graphics);
 
 [[nodiscard]] std::unique_ptr<DocumentView> make_message_view(std::wstring message,
                                                               std::shared_ptr<Graphics> graphics);

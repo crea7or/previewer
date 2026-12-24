@@ -1,0 +1,7 @@
+{
+  // Comments are allowed in .jsonc files
+  "name": "previewer",
+  "version": 1.5e-3,
+  "private": true,
+  "nested": { "list": [1, -2, null], "text": "a \"quoted\" word" }
+}

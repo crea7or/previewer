@@ -1,0 +1,15 @@
+---
+# Build settings
+name: &id previewer
+"quoted key": 'it''s'
+steps:
+  - run: |
+      echo "it's: text"
+      # not a comment
+
+      exit 0
+    timeout: 30
+  - uses: *id
+    with: { depth: 1, flags: [on, off, ~] }
+url: http://example.com/#anchor
+when: !!str 2026-01-01

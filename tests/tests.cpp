@@ -2,7 +2,9 @@
 
 #include "core/error.h"
 #include "core/file_type.h"
+#include "core/preview_window.h"
 #include "core/text_decode.h"
+#include "core/text_search.h"
 #include "highlight/lexer.h"
 #include "shell/registration.h"
 #include "views/markdown_document.h"
@@ -10,11 +12,14 @@
 #include "views/views.h"
 
 #include <algorithm>
+#include <crtdbg.h>
+
 #include <array>
 #include <chrono>
 #include <cstdio>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -92,6 +97,13 @@ void test_file_types()
     CHECK(language_from_fence(L"rs") == Language::rust);
     CHECK(language_from_fence(L"nonsense") == Language::plain);
     CHECK(language_from_fence(L"") == Language::plain);
+    CHECK(language_from_fence(L"C#") == Language::csharp);
+    CHECK(language_from_fence(L"yml") == Language::yaml);
+    CHECK(language_from_fence(L"svg") == Language::html);
+    CHECK(find_file_type(L"C:\\a\\cmakelists.TXT")->language == Language::cmake);
+    CHECK(find_file_type(L"CMakeLists.txt")->language == Language::cmake);
+    CHECK(find_file_type(L"notes.txt")->language == Language::plain);
+    CHECK(find_file_type(L".editorconfig")->language == Language::ini);
 }
 
 void test_cpp()
@@ -176,6 +188,156 @@ void test_html()
     CHECK(has(html, L"<script>/* x\ny */ if</SCRIPT>", L"if", keyword));
     CHECK(has(html, L"<style>a { color: red }</style>", L"color", attribute));
     CHECK(has(html, L"<!-- a\nb --><i>", L"b -->", comment));
+}
+
+void test_csharp_java_go()
+{
+    using enum TokenKind;
+    constexpr auto cs = Language::csharp;
+    CHECK(has(cs, L"#region it's here\nif", L"#region it's here", preprocessor));
+    CHECK(has(cs, L"var a = @\"c:\\\"\"x\"; if", L"@\"c:\\\"\"x\"", string));
+    CHECK(has(cs, L"@\"a\nb\\\" if", L"b\\\"", string));
+    CHECK(has(cs, L"@\"a\nb\\\" if", L"if", keyword));
+    CHECK(has(cs, L"$\"{x} y\" if", L"$\"{x} y\"", string));
+    CHECK(has(cs, L"\"\"\"\"a\n\"\"\" b\n\"\"\"\" if", L"\"\"\" b", string));
+    CHECK(has(cs, L"\"\"\"\"a\n\"\"\" b\n\"\"\"\" if", L"if", keyword));
+    CHECK(has(cs, L"\"\" + x if", L"if", keyword));
+    constexpr auto java = Language::java;
+    CHECK(has(java, L"@Override public", L"@Override", preprocessor));
+    CHECK(has(java, L"\"\"\"\n a \\\"\"\" b\n\"\"\"; if", L" a \\\"\"\" b", string));
+    CHECK(has(java, L"\"\"\"\n a\n\"\"\"; if", L"if", keyword));
+    constexpr auto go = Language::go;
+    CHECK(has(go, L"a := `x\\\ny` + if", L"y`", string));
+    CHECK(has(go, L"a := `x\\\ny` + if", L"if", keyword));
+    CHECK(has(go, L"func main() {}", L"main", function));
+    CHECK(has(go, L"r := 'x'; if", L"'x'", string));
+}
+
+void test_script_languages()
+{
+    using enum TokenKind;
+    constexpr auto python = Language::python;
+    CHECK(has(python, L"@app.route('/')\ndef f(): pass", L"@app.route", preprocessor));
+    CHECK(has(python, L"def go(self):", L"go", function));
+    CHECK(has(python, L"class A(B):", L"A", type));
+    CHECK(has(python, L"x = rb'\\'' if", L"rb'\\''", string));
+    CHECK(has(python, L"'''a\n'b'\n''' if", L"'b'", string));
+    CHECK(has(python, L"'''a\n'b'\n''' if", L"if", keyword));
+    CHECK(has(python, L"'open\nif", L"if", keyword));
+    CHECK(has(python, L"match x:\n", L"match", keyword));
+    CHECK(!has(python, L"match = 1", L"match", keyword));
+    CHECK(has(python, L"x: int = 0x1F  # n", L"0x1F", number));
+
+    constexpr auto sql = Language::sql;
+    CHECK(has(sql, L"SELECT * from t", L"SELECT", keyword));
+    CHECK(has(sql, L"SELECT * from t", L"from", keyword));
+    CHECK(has(sql, L"x 'it''s\nok' and", L"'it''s", string));
+    CHECK(has(sql, L"x 'it''s\nok' and", L"and", keyword));
+    CHECK(has(sql, L"set @x = count(1) -- n", L"@x", attribute));
+    CHECK(has(sql, L"set @x = count(1) -- n", L"count", function));
+    CHECK(has(sql, L"set @x = count(1) -- n", L"-- n", comment));
+    CHECK(has(sql, L"x::INT", L"INT", type));
+
+    constexpr auto shell = Language::shell;
+    CHECK(has(shell, L"if [ $# -gt 0 ]; then echo hi; fi # x", L"$#", attribute));
+    CHECK(has(shell, L"if [ $# -gt 0 ]; then echo hi; fi # x", L"echo", function));
+    CHECK(has(shell, L"if [ $# -gt 0 ]; then echo hi; fi # x", L"fi", keyword));
+    CHECK(has(shell, L"if [ $# -gt 0 ]; then echo hi; fi # x", L"# x", comment));
+    CHECK(has(shell, L"a=\"x $(b \"c\") ${d}\" fi", L"$(b \"c\")", attribute));
+    CHECK(has(shell, L"a=\"x $(b \"c\") ${d}\" fi", L"${d}", attribute));
+    CHECK(!has(shell, L"ls if", L"if", keyword));
+    CHECK(has(shell, L"cat <<EOF\nit's\nEOF\nif", L"if", keyword));
+    CHECK(has(shell, L"cat <<-'E'\nit's\n\tE\nif", L"if", keyword));
+    CHECK(has(shell, L"x=$((1 << y))\nif", L"if", keyword));
+    CHECK(has(shell, L"'a\nb' ; if", L"b'", string));
+
+    constexpr auto ps = Language::powershell;
+    CHECK(has(ps, L"Get-Item -Path $env:TEMP", L"Get-Item", function));
+    CHECK(has(ps, L"Get-Item -Path $env:TEMP", L"-Path", preprocessor));
+    CHECK(has(ps, L"Get-Item -Path $env:TEMP", L"$env:TEMP", attribute));
+    CHECK(has(ps, L"IF ($a -EQ $True)", L"IF", keyword));
+    CHECK(has(ps, L"IF ($a -EQ $True)", L"-EQ", keyword));
+    CHECK(has(ps, L"IF ($a -EQ $True)", L"$True", constant));
+    CHECK(has(ps, L"[string]$x", L"string", type));
+    CHECK(has(ps, L"@\"\nit's \"q\"\n\"@\nif", L"if", keyword));
+    CHECK(has(ps, L"\"a `\" $b\" if", L"$b", attribute));
+    CHECK(has(ps, L"\"a `\" $b\" if", L"if", keyword));
+    CHECK(has(ps, L"<# a\nb #> if", L"b #>", comment));
+
+    constexpr auto batch = Language::batch;
+    CHECK(has(batch, L"@echo off", L"echo", function));
+    CHECK(has(batch, L"REM it's", L"REM it's", comment));
+    CHECK(has(batch, L":: note", L":: note", comment));
+    CHECK(has(batch, L":end", L":end", function));
+    CHECK(has(batch, L"if exist \"%A%\\x\" goto end", L"%A%", attribute));
+    CHECK(has(batch, L"if exist \"%A%\\x\" goto end", L"goto", keyword));
+    CHECK(!has(batch, L"echo if", L"if", keyword));
+    CHECK(has(batch, L"for %%i in (*) do call x", L"%%i", attribute));
+
+    constexpr auto cmake = Language::cmake;
+    CHECK(has(cmake, L"if(A)\nadd_library(x STATIC a.cpp)", L"if", keyword));
+    CHECK(has(cmake, L"if(A)\nadd_library(x STATIC a.cpp)", L"add_library", function));
+    CHECK(has(cmake, L"if(A)\nadd_library(x STATIC a.cpp)", L"STATIC", constant));
+    CHECK(has(cmake, L"set(a \"${b}/c\")", L"${b}", attribute));
+    CHECK(has(cmake, L"#[=[ a\n]] b\n]=] if(x)", L"]] b", comment));
+    CHECK(has(cmake, L"#[=[ a\n]] b\n]=] if(x)", L"if", keyword));
+    CHECK(has(cmake, L"f($<$<CONFIG:Debug>:x>)", L"$<$<CONFIG:Debug>:x>", attribute));
+}
+
+void test_data_languages()
+{
+    using enum TokenKind;
+    constexpr auto json = Language::json;
+    CHECK(has(json, L"{\"a\" : \"b\"}", L"\"a\"", attribute));
+    CHECK(has(json, L"{\"a\" : \"b\"}", L"\"b\"", string));
+    CHECK(has(json, L"[-1.5e+3, true]", L"-1.5e+3", number));
+    CHECK(has(json, L"[-1.5e+3, true]", L"true", constant));
+    CHECK(has(json, L"/* a\nb */ null", L"null", constant));
+
+    constexpr auto yaml = Language::yaml;
+    CHECK(has(yaml, L"a b: 12 # c", L"a b", attribute));
+    CHECK(has(yaml, L"a b: 12 # c", L"12", number));
+    CHECK(has(yaml, L"a b: 12 # c", L"# c", comment));
+    CHECK(has(yaml, L"url: http://x#y", L"url", attribute));
+    CHECK(has(yaml, L"- k: |\n    it's: x\n\n    y\n  z: No", L"it's: x", string));
+    CHECK(has(yaml, L"- k: |\n    it's: x\n\n    y\n  z: No", L"z", attribute));
+    CHECK(has(yaml, L"- k: |\n    it's: x\n\n    y\n  z: No", L"No", constant));
+    CHECK(has(yaml, L"a: {b: 1, c: [x,\n 2]}\nd: 3", L"2", number));
+    CHECK(has(yaml, L"a: \"x\n y\"\nd: 3", L"d", attribute));
+    CHECK(has(yaml, L"---\na: &x !!int 3", L"---", preprocessor));
+    CHECK(has(yaml, L"---\na: &x !!int 3", L"&x", preprocessor));
+    CHECK(has(yaml, L"---\na: &x !!int 3", L"!!int", type));
+
+    constexpr auto toml = Language::toml;
+    CHECK(has(toml, L"[a.\"b\"] # c", L"[a.\"b\"]", type));
+    CHECK(has(toml, L"d = 1979-05-27T07:32:00Z", L"1979-05-27T07:32:00Z", number));
+    CHECK(has(toml, L"a = [\n  [1, 2],\n]\n[t]", L"1", number));
+    CHECK(has(toml, L"a = [\n  [1, 2],\n]\n[t]", L"[t]", type));
+    CHECK(has(toml, L"a = \"\"\"x\n\"y\" \"\"\"\nb = true", L"b", attribute));
+    CHECK(has(toml, L"a = \"\"\"x\n\"y\" \"\"\"\nb = true", L"true", constant));
+
+    constexpr auto ini = Language::ini;
+    CHECK(has(ini, L"[a b]", L"[a b]", type));
+    CHECK(has(ini, L"; x", L"; x", comment));
+    CHECK(has(ini, L"my key = 12", L"my key", attribute));
+    CHECK(has(ini, L"my key = 12", L"12", number));
+    CHECK(has(ini, L"k=\"v\"", L"\"v\"", string));
+    CHECK(has(ini, L"scale: 1.25", L"1.25", number));
+    CHECK(has(ini, L"scale = 1.25", L"1.25", number));
+
+    constexpr auto xml = Language::xml;
+    CHECK(has(xml, L"<script>if</script>", L"</script", tag));
+    CHECK(!has(xml, L"<script>if</script>", L"if", keyword));
+    CHECK(has(xml, L"<![CDATA[ a\n<b> ]]><c/>", L"<b> ]]>", string));
+    CHECK(has(xml, L"<![CDATA[ a\n<b> ]]><c/>", L"<c", tag));
+
+    constexpr auto md = Language::markdown;
+    CHECK(has(md, L"# T `x`", L"# T `x`", type));
+    CHECK(has(md, L"> - a `b` [c](d)", L"-", keyword));
+    CHECK(has(md, L"> - a `b` [c](d)", L"`b`", string));
+    CHECK(has(md, L"> - a `b` [c](d)", L"d", constant));
+    CHECK(has(md, L"```c\n# x\n```\n# y", L"# x", string));
+    CHECK(has(md, L"```c\n# x\n```\n# y", L"# y", type));
 }
 
 void test_markdown()
@@ -311,21 +473,295 @@ void test_registration()
     ::RegSetKeyValueW(root, category(L".md").c_str(), nullptr, REG_SZ, other.c_str(),
                       static_cast<DWORD>((other.size() + 1) * sizeof(wchar_t)));
 
+    const std::wstring ours = L"{5062ED87-D1C5-4F45-B795-8E567A217584}";  // left by an earlier version
+    ::RegSetKeyValueW(root, category(L".html").c_str(), nullptr, REG_SZ, ours.c_str(),
+                      static_cast<DWORD>((ours.size() + 1) * sizeof(wchar_t)));
+
     CHECK(::RegOverridePredefKey(HKEY_CURRENT_USER, root) == ERROR_SUCCESS);
     register_handlers(L"C:\\x\\previewer.dll");
     register_handlers(L"C:\\x\\previewer.dll");  // twice: must not take itself for a previous handler
     const std::wstring markdown = read(category(L".md"));
     CHECK(markdown == L"{6619F149-D8D9-4E09-9899-7A28512330A7}");
     CHECK(read(category(L".rs")) == L"{5062ED87-D1C5-4F45-B795-8E567A217584}");
+    CHECK(!exists(L"Software\\Classes\\.html"));
+    CHECK(!exists(L"Software\\Classes\\.htm"));
+    CHECK(read(category(L"batfile")) == read(category(L".rs")));
+    CHECK(read(category(L"cmdfile")) == read(category(L".rs")));
     CHECK(read(L"Software\\Classes\\CLSID\\" + markdown + L"\\InprocServer32") == L"C:\\x\\previewer.dll");
     unregister_handlers();
     ::RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
 
     CHECK(read(category(L".md")) == other);
     CHECK(!exists(L"Software\\Classes\\.rs"));
+    CHECK(!exists(L"Software\\Classes\\batfile"));
     CHECK(!exists(L"Software\\Classes\\CLSID\\" + markdown));
     ::RegCloseKey(root);
     ::RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());
+}
+
+void test_search()
+{
+    using Matches = std::vector<std::uint32_t>;
+    CHECK(find_all(L"abcABCabd", L"abc") == (Matches{0, 3}));
+    CHECK(find_all(L"aaaa", L"AA") == (Matches{0, 2}));
+    CHECK(find_all(L"x \x041F\x0420", L"\x043F\x0440") == (Matches{2}));
+    CHECK(find_all(L"abc", L"").empty());
+    CHECK(find_all(L"ab", L"abc").empty());
+}
+
+[[nodiscard]] Preview preview_of(std::wstring_view name, std::string_view text, bool truncated = false)
+{
+    return make_preview(find_file_type(name).value(), bytes_of(text), truncated, Graphics::shared());
+}
+
+// All other keys count as released, whatever the user is typing meanwhile.
+void hold_key(int key, bool down)
+{
+    std::array<BYTE, 256> keys{};
+    keys[static_cast<std::size_t>(key)] = down ? 0x80 : 0;
+    ::SetKeyboardState(keys.data());
+}
+
+bool press(PreviewWindow& window, UINT key, int modifier = 0)
+{
+    if (modifier != 0) {
+        hold_key(modifier, true);
+    }
+    const bool handled = window.handle_key(key);
+    if (modifier != 0) {
+        hold_key(modifier, false);
+    }
+    return handled;
+}
+
+[[nodiscard]] std::wstring clipboard_text()
+{
+    std::wstring text;
+    if (::OpenClipboard(nullptr) != FALSE) {
+        if (const HANDLE data = ::GetClipboardData(CF_UNICODETEXT); data != nullptr) {
+            text = static_cast<const wchar_t*>(::GlobalLock(data));
+            ::GlobalUnlock(data);
+        }
+        ::CloseClipboard();
+    }
+    return text;
+}
+
+[[nodiscard]] HWND search_edit(const PreviewWindow& window) noexcept
+{
+    const HWND bar = ::FindWindowExW(window.handle(), nullptr, L"PreviewerSearchBar", nullptr);
+    return bar != nullptr ? ::FindWindowExW(bar, nullptr, L"EDIT", nullptr) : nullptr;
+}
+
+void test_selection(PreviewWindow& window)
+{
+    const auto mouse = [&window](UINT message, int x, int y, WPARAM keys = MK_LBUTTON) {
+        ::SendMessageW(window.handle(), message, keys, MAKELPARAM(x, y));
+    };
+    const std::string source = "alpha beta\r\n\tgamma\r\n\r\n" + std::string(2500, 'x') + "\r\nend";
+    const std::wstring wide{source.begin(), source.end()};
+    window.show(preview_of(L"a.cpp", source));
+    CHECK(window.selected_text().empty());
+    CHECK(!press(window, 'C', VK_CONTROL));
+    CHECK(press(window, 'A', VK_CONTROL));
+    CHECK(window.selected_text() == wide);  // no line numbers, no breaks inside the long line
+    CHECK(press(window, 'C', VK_CONTROL));
+    CHECK(clipboard_text() == wide);
+    CHECK(press(window, VK_ESCAPE));
+    CHECK(window.selected_text().empty());
+    CHECK(!press(window, VK_ESCAPE));
+
+    mouse(WM_LBUTTONDBLCLK, 60, 15);
+    mouse(WM_LBUTTONUP, 60, 15);
+    CHECK(window.selected_text() == L"alpha");
+    mouse(WM_LBUTTONDOWN, 1, 15);
+    mouse(WM_MOUSEMOVE, 590, 32);
+    CHECK(window.selected_text() == L"alpha beta\r\n\tgamma");
+    mouse(WM_LBUTTONUP, 590, 32);
+    mouse(WM_MOUSEMOVE, 1, 15);
+    CHECK(window.selected_text() == L"alpha beta\r\n\tgamma");
+    mouse(WM_LBUTTONDOWN, 590, 15, MK_LBUTTON | MK_SHIFT);
+    mouse(WM_LBUTTONUP, 590, 15, MK_SHIFT);
+    CHECK(window.selected_text() == L"alpha beta");
+    mouse(WM_LBUTTONDOWN, 60, 15);
+    mouse(WM_LBUTTONUP, 60, 15);
+    CHECK(window.selected_text().empty());
+    CHECK(!press(window, 'C', VK_CONTROL));
+    CHECK(clipboard_text() == wide);
+
+    window.show(preview_of(L"a.cpp", "cut", true));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text() == L"cut");
+
+    window.show(preview_of(L"a.md", "# T *i*\n\n- a\n- b\n\n|x|y|\n|-|-|\n|1|2|\n\n---\n\n```c\nint a;\nb\n```\n"));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text() == L"T i\r\na\r\nb\r\nx\ty\r\n1\t2\r\nint a;\r\nb");
+    ::RedrawWindow(window.handle(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    mouse(WM_LBUTTONDOWN, 1, 1);
+    mouse(WM_MOUSEMOVE, 590, 390);
+    CHECK(window.selected_text() == L"T i\r\na\r\nb\r\nx\ty\r\n1\t2\r\nint a;\r\nb");
+    mouse(WM_LBUTTONUP, 590, 390);
+}
+
+void test_search_box(PreviewWindow& window)
+{
+    window.show(preview_of(L"a.cpp", "one two\nTwo\nthree TWO x"));
+    ::SendMessageW(window.handle(), WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(85, 15));
+    ::SendMessageW(window.handle(), WM_LBUTTONUP, 0, MAKELPARAM(85, 15));
+    CHECK(window.selected_text() == L"two");
+    CHECK(press(window, 'F', VK_CONTROL));
+    const HWND edit = search_edit(window);
+    CHECK(edit != nullptr);
+    std::array<wchar_t, 16> query{};
+    ::GetWindowTextW(edit, query.data(), static_cast<int>(query.size()));
+    CHECK(std::wstring{query.data()} == L"two");
+    CHECK(::GetFocus() == edit);
+    CHECK(window.selected_text() == L"two");
+    ::SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
+    CHECK(window.selected_text() == L"Two");
+    ::SendMessageW(edit, WM_KEYDOWN, VK_F3, 0);
+    CHECK(window.selected_text() == L"TWO");
+    ::SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
+    CHECK(window.selected_text() == L"two");  // starts again
+    press(window, VK_F3, VK_SHIFT);
+    CHECK(window.selected_text() == L"TWO");
+
+    ::SetWindowTextW(edit, L"nothing");
+    CHECK(window.selected_text().empty());
+    ::SetWindowTextW(edit, L"THREE");
+    CHECK(window.selected_text() == L"three");
+    CHECK(press(window, VK_ESCAPE));
+    CHECK(search_edit(window) == nullptr);
+    CHECK(::GetFocus() == window.handle());
+    CHECK(window.selected_text() == L"three");
+    CHECK(press(window, VK_F3));  // searches for the last text again
+    CHECK(search_edit(window) != nullptr);
+    CHECK(window.selected_text() == L"three");
+    press(window, VK_ESCAPE);
+}
+
+void test_source_view(PreviewWindow& window)
+{
+    const auto scroll_position = [&window] { return ::GetScrollPos(window.handle(), SB_VERT); };
+    std::string markdown = "# Title\n";
+    for (int i = 0; i < 300; ++i) {
+        markdown += "\nline *" + std::to_string(i) + "*\n";
+    }
+    window.show(preview_of(L"a.md", markdown));
+    press(window, VK_NEXT);
+    press(window, VK_NEXT);
+    const int formatted = scroll_position();
+    CHECK(formatted > 0);
+    CHECK(press(window, 'S'));
+    CHECK(scroll_position() == 0);
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"# Title\r\n"));
+    press(window, VK_NEXT);
+    const int source = scroll_position();
+    CHECK(press(window, 'S'));
+    CHECK(scroll_position() == formatted);
+    CHECK(window.selected_text().empty());
+    CHECK(press(window, 'S'));
+    CHECK(scroll_position() == source);
+
+    window.show(preview_of(L"a.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect/></svg>"));
+    CHECK(!press(window, 'F', VK_CONTROL));
+    CHECK(!press(window, 'A', VK_CONTROL));
+    CHECK(press(window, 'S'));
+    CHECK(press(window, 'F', VK_CONTROL));
+    CHECK(press(window, 'S'));  // no text to search in: closes the search box
+    CHECK(search_edit(window) == nullptr);
+    window.show(preview_of(L"a.c", "int a;"));
+    CHECK(!press(window, 'S'));
+}
+
+// Opens the menu and presses the letter of a command. A timer closes a menu that stays open.
+void choose_in_menu(PreviewWindow& window, wchar_t letter)
+{
+    const auto timer = ::SetTimer(nullptr, 0, 2000, [](HWND, UINT, UINT_PTR, DWORD) { ::EndMenu(); });
+    ::PostMessageW(window.handle(), WM_CHAR, static_cast<WPARAM>(letter), 0);
+    ::SendMessageW(window.handle(), WM_CONTEXTMENU, 0, MAKELPARAM(-1, -1));
+    ::KillTimer(nullptr, timer);
+    ::EndMenu();
+}
+
+void test_context_menu(PreviewWindow& window)
+{
+    window.show(preview_of(L"a.md", "# Title"));
+    choose_in_menu(window, L'C');  // nothing is selected, so the command is disabled
+    choose_in_menu(window, L'A');
+    CHECK(window.selected_text() == L"Title");
+    choose_in_menu(window, L'C');
+    CHECK(clipboard_text() == L"Title");
+    choose_in_menu(window, L'F');
+    CHECK(search_edit(window) != nullptr);
+    choose_in_menu(window, L'S');
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text() == L"# Title");
+
+    MSG key{.hwnd = window.handle(), .message = WM_KEYDOWN, .wParam = VK_APPS};
+    CHECK(window.translate(key));
+    MSG posted{};
+    CHECK(::PeekMessageW(&posted, window.handle(), WM_CONTEXTMENU, WM_CONTEXTMENU, PM_REMOVE) == FALSE);
+    key.message = WM_KEYUP;
+    CHECK(window.translate(key));
+    CHECK(::PeekMessageW(&posted, window.handle(), WM_CONTEXTMENU, WM_CONTEXTMENU, PM_REMOVE) != FALSE);
+}
+
+void report_search_speed(PreviewWindow& window)
+{
+    std::string source;
+    while (source.size() < 10'000'000) {
+        source += "static const std::vector<int> values = compute(42, \"text\"); // note\n";
+    }
+    window.show(preview_of(L"a.cpp", source + "unique_name"));
+    ::RedrawWindow(window.handle(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    press(window, 'F', VK_CONTROL);
+    for (const wchar_t* query : {L"s", L"unique_name"}) {
+        const auto start = std::chrono::steady_clock::now();
+        ::SetWindowTextW(search_edit(window), query);
+        ::RedrawWindow(window.handle(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+        const std::chrono::duration<double, std::milli> time = std::chrono::steady_clock::now() - start;
+        std::printf("Search for \"%ls\" in 10 MB: %.0f ms\n", query, time.count());
+        CHECK(window.selected_text() == query);
+    }
+}
+
+// Runs on a window station of its own: the user's clipboard, focus and screen stay as they are.
+void test_window()
+{
+    const HWINSTA original = ::GetProcessWindowStation();
+    const HWINSTA station = ::CreateWindowStationW(nullptr, 0, GENERIC_ALL, nullptr);
+    CHECK(station != nullptr);
+    if (station == nullptr) {
+        return;
+    }
+    CHECK(::SetProcessWindowStation(station) != FALSE);
+    const HDESK desktop = ::CreateDesktopW(L"tests", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    CHECK(desktop != nullptr);
+    std::thread{[desktop] {
+        CHECK(::SetThreadDesktop(desktop) != FALSE);
+        const HRESULT result = guarded([] {
+            const HWND parent = ::CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, 0, 0, 600, 400, nullptr,
+                                                  nullptr, nullptr, nullptr);
+            CHECK(parent != nullptr);
+            hold_key(VK_SHIFT, false);
+            {
+                PreviewWindow window{parent, RECT{0, 0, 600, 400}, Graphics::shared(), make_theme(RGB(255, 255, 255))};
+                test_selection(window);
+                test_search_box(window);
+                test_source_view(window);
+                test_context_menu(window);
+                report_search_speed(window);
+            }
+            ::DestroyWindow(parent);
+        });
+        CHECK(SUCCEEDED(result));
+    }}.join();
+    Graphics::release_shared();
+    ::SetProcessWindowStation(original);
+    ::CloseDesktop(desktop);
+    ::CloseWindowStation(station);
 }
 
 // Random input built from fragments that matter to the lexers and parsers.
@@ -336,17 +772,17 @@ void test_random_input()
         L"r#\"", L"\"#", L"#", L"<", L">", L"<!--", L"-->", L"<script>", L"</script>", L"<style>", L"</style>",
         L"<a b=", L"&amp;", L"&#x110000;", L"(", L")", L"[", L"]", L"](", L"![", L"**", L"_", L"~~", L"|", L"|--|",
         L"- ", L"1. ", L"> ", L"> [!NOTE]\n", L"    ", L"\t", L"```", L"a", L"if", L"0x", L"1.", L"'a", L"@", L":",
-        L";", L"url(", L"data:image/png;base64,", L"[^1]", L"[^1]: ", L"\xD83D\xDE00", L"\xD83D", L" ",
+        L";", L"url(", L"data:image/png;base64,", L"[^1]", L"[^1]: ", L"\"\"\"", L"'''", L"@\"", L"\"@", L"$", L"$(", L"%", L"!", L"%~", L"<<", L"<<E\n", L"E\n",
+        L"<#", L"#>", L"#[=[", L"]=]", L"--", L"-", L"=", L"---", L"  ", L": ", L": |\n", L"<![CDATA[", L"]]>",
+        L"\xD83D\xDE00", L"\xD83D", L" ",
     });
-    constexpr std::array languages{Language::c,          Language::cpp,  Language::rust, Language::javascript,
-                                   Language::typescript, Language::html, Language::css};
     std::mt19937 random{12345};
     for (int round = 0; round < 20'000; ++round) {
         std::wstring text;
         for (auto length = random() % 40; length > 0; --length) {
             text += fragments[random() % fragments.size()];
         }
-        static_cast<void>(lex(languages[random() % languages.size()], text));
+        static_cast<void>(lex(static_cast<Language>(random() % language_count), text));
         for (const Block& block : parse_markdown(text).blocks) {
             for (const RichText& cell : block.cells) {
                 for (const TextSpan& span : cell.spans) {
@@ -384,6 +820,12 @@ void report_speed()
 
 int main()
 {
+    // Assertions of the debug runtime must end the tests, not wait in a dialog.
+    ::_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    for ([[maybe_unused]] const int type : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
+        _CrtSetReportMode(type, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(type, _CRTDBG_FILE_STDERR);
+    }
     test_decoding();
     test_file_types();
     test_cpp();
@@ -391,10 +833,15 @@ int main()
     test_scripts();
     test_css();
     test_html();
+    test_csharp_java_go();
+    test_script_languages();
+    test_data_languages();
     test_markdown();
     test_svg();
     test_svg_guard();
     test_registration();
+    test_search();
+    test_window();
     test_random_input();
     report_speed();
     std::printf(failures == 0 ? "All tests passed\n" : "%d checks failed\n", failures);

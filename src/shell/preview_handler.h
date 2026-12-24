@@ -46,7 +46,7 @@ public:
     IFACEMETHODIMP ContextSensitiveHelp(BOOL enter) noexcept override;
 
 private:
-    [[nodiscard]] std::unique_ptr<DocumentView> load_document(const std::shared_ptr<Graphics>& graphics) const;
+    [[nodiscard]] Preview load_document(const std::shared_ptr<Graphics>& graphics) const;
 
     ModuleReference module_;
     const HandlerClass* class_;

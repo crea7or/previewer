@@ -10,8 +10,13 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 
 namespace previewer {
@@ -36,6 +41,30 @@ struct ScrollTarget {
     std::size_t place = 0;
 };
 using LinkTarget = std::variant<std::wstring, ScrollTarget>;  // or a URL
+
+// Part of DocumentView::text().
+struct TextRange {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+
+    [[nodiscard]] bool empty() const noexcept { return begin >= end; }
+    [[nodiscard]] std::size_t size() const noexcept { return empty() ? 0 : end - begin; }
+    friend bool operator==(const TextRange&, const TextRange&) = default;
+};
+
+// What to mark in the text. A match that is also the selection is the current one.
+struct Highlights {
+    TextRange selection;
+    std::span<const std::uint32_t> matches;  // where they start, in ascending order
+    std::size_t match_length = 0;
+};
+
+struct DocumentRect {
+    double x = 0.0;
+    double y = 0.0;
+    float width = 0.0F;
+    float height = 0.0F;
+};
 
 class DocumentView {
 public:
@@ -69,7 +98,16 @@ public:
 
     // Creates what the next paint needs. The only place where painting may allocate.
     virtual void prepare(const Viewport& viewport) = 0;
-    virtual void paint(ID2D1RenderTarget& target, const Viewport& viewport) const = 0;
+    virtual void paint(ID2D1RenderTarget& target, const Viewport& viewport, const Highlights& highlights) const = 0;
+
+    // The text that can be selected, copied and searched, with '\n' between lines. Empty if there is none.
+    [[nodiscard]] virtual std::wstring_view text() { return {}; }
+
+    // Offset in text() nearest to a point of the document.
+    [[nodiscard]] virtual std::size_t position_at([[maybe_unused]] double x, [[maybe_unused]] double y) { return 0; }
+
+    // Where the character at an offset is shown.
+    [[nodiscard]] virtual DocumentRect locate([[maybe_unused]] std::size_t position) { return {}; }
 
     [[nodiscard]] virtual std::optional<LinkTarget> link_at([[maybe_unused]] double x, [[maybe_unused]] double y) const
     {
@@ -81,6 +119,12 @@ public:
 
     // Returns true if the key changed the view and it must be repainted.
     virtual bool on_key([[maybe_unused]] UINT virtual_key) { return false; }
+};
+
+// A document ready to show.
+struct Preview {
+    std::unique_ptr<DocumentView> view;
+    std::function<std::unique_ptr<DocumentView>()> make_source;  // empty if `view` already is the source
 };
 
 }  // namespace previewer

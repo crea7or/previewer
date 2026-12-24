@@ -50,14 +50,14 @@ IFACEMETHODIMP PreviewHandler::SetRect(const RECT* bounds) noexcept
     });
 }
 
-std::unique_ptr<DocumentView> PreviewHandler::load_document(const std::shared_ptr<Graphics>& graphics) const
+Preview PreviewHandler::load_document(const std::shared_ptr<Graphics>& graphics) const
 {
     FileType type = class_->fallback;
     if (const auto named = find_file_type(stream_name(*stream_.Get())); named && named->kind == type.kind) {
         type = *named;
     }
-    const StreamContent content = read_stream(*stream_.Get(), size_limit(type.kind));
-    return make_view(type, content.bytes, content.truncated, graphics);
+    StreamContent content = read_stream(*stream_.Get(), size_limit(type.kind));
+    return make_preview(type, std::move(content.bytes), content.truncated, graphics);
 }
 
 IFACEMETHODIMP PreviewHandler::DoPreview() noexcept
@@ -67,13 +67,13 @@ IFACEMETHODIMP PreviewHandler::DoPreview() noexcept
     }
     return guarded([&] {
         auto graphics = Graphics::shared();
-        std::unique_ptr<DocumentView> view;
-        if (FAILED(guarded([&] { view = load_document(graphics); }))) {
-            view = make_message_view(L"This file could not be read.", graphics);
+        Preview preview;
+        if (FAILED(guarded([&] { preview = load_document(graphics); }))) {
+            preview.view = make_message_view(L"This file could not be read.", graphics);
         }
         window_.reset();
         window_ = std::make_unique<PreviewWindow>(parent_, bounds_, std::move(graphics), make_theme(background_));
-        window_->show(std::move(view));
+        window_->show(std::move(preview));
     });
 }
 
@@ -107,10 +107,10 @@ IFACEMETHODIMP PreviewHandler::TranslateAccelerator(MSG* message) noexcept
     if (message == nullptr) {
         return E_INVALIDARG;
     }
-    if (message->message == WM_KEYDOWN && window_ && message->hwnd == window_->handle()) {
+    if (window_) {
         bool handled = false;
         const HRESULT result =
-            guarded([&] { handled = window_->handle_key(static_cast<UINT>(message->wParam)); });
+            guarded([&] { handled = window_->translate(*message); });
         if (FAILED(result) || handled) {
             return result;
         }

@@ -1,4 +1,4 @@
-// HTML and other XML-like markup, with embedded JavaScript and CSS.
+// HTML, SVG and XML. In HTML and SVG, scripts and styles are lexed as JavaScript and CSS.
 
 #include "highlight/lexer_detail.h"
 
@@ -8,7 +8,7 @@ namespace {
 using enum TokenKind;
 
 // LexState::mode while the lexer is in markup.
-enum Mode : std::uint8_t { text_content, block_comment, in_tag, value_double, value_single };
+enum Mode : std::uint8_t { text_content, block_comment, in_tag, value_double, value_single, cdata };
 
 // Raw-text elements. While a tag is open, LexState::data says which one it starts.
 enum Element : std::uint8_t { none, script, style };
@@ -16,11 +16,6 @@ enum Element : std::uint8_t { none, script, style };
 [[nodiscard]] constexpr bool is_tag_word(wchar_t ch) noexcept
 {
     return is_word(ch) || ch == L'-' || ch == L':' || ch == L'.';
-}
-
-[[nodiscard]] constexpr wchar_t lower(wchar_t ch) noexcept
-{
-    return is_upper(ch) ? static_cast<wchar_t>(ch + (L'a' - L'A')) : ch;
 }
 
 [[nodiscard]] bool equals(std::wstring_view a, std::wstring_view b) noexcept
@@ -39,8 +34,8 @@ constexpr unsigned element_shift = 6;
 
 class HtmlLexer {
 public:
-    HtmlLexer(LineScanner scanner, std::vector<Token>& tokens, LexState state) noexcept
-        : scanner_{scanner}, tokens_{&tokens}, state_{state}
+    HtmlLexer(Markup markup, LineScanner scanner, std::vector<Token>& tokens, LexState state) noexcept
+        : markup_{markup}, scanner_{scanner}, tokens_{&tokens}, state_{state}
     {
     }
 
@@ -88,6 +83,7 @@ private:
         while (!scanner_.done() && element_of(state_) == none) {
             switch (state_.mode) {
             case block_comment: continue_comment(scanner_.position()); break;
+            case cdata: continue_cdata(scanner_.position()); break;
             case in_tag: lex_in_tag(); break;
             case value_double: continue_value(scanner_.position(), L'"'); break;
             case value_single: continue_value(scanner_.position(), L'\''); break;
@@ -102,6 +98,12 @@ private:
         scanner_.emit(start, comment);
     }
 
+    void continue_cdata(std::size_t start)
+    {
+        state_.mode = scanner_.skip_past(L"]]>") ? text_content : cdata;
+        scanner_.emit(start, string);
+    }
+
     void lex_text()
     {
         const std::size_t start = scanner_.position();
@@ -110,12 +112,15 @@ private:
         if (scanner_.looking_at(L"<!--")) {
             scanner_.advance(4);
             continue_comment(start);
+        } else if (scanner_.looking_at(L"<![CDATA[")) {
+            scanner_.advance(9);
+            continue_cdata(start);
         } else if (ch == L'<' && (is_word_start(next) || next == L'/' || next == L'!' || next == L'?')) {
             scanner_.advance(next == L'/' || next == L'!' || next == L'?' ? 2 : 1);
             const std::size_t name_start = scanner_.position();
             scanner_.skip_while(is_tag_word);
             const auto name = scanner_.text().substr(name_start, scanner_.position() - name_start);
-            const Element element = next == L'/'               ? none
+            const Element element = next == L'/' || markup_ == Markup::xml ? none
                                     : equals(name, L"script") ? script
                                     : equals(name, L"style")  ? style
                                                               : none;
@@ -176,6 +181,7 @@ private:
         scanner_.emit(start, string);
     }
 
+    Markup markup_;
     LineScanner scanner_;
     std::vector<Token>* tokens_;
     LexState state_;
@@ -183,9 +189,9 @@ private:
 
 }  // namespace
 
-LexState lex_html(std::wstring_view text, LineRange line, LexState state, std::vector<Token>& tokens)
+LexState lex_markup(Markup markup, std::wstring_view text, LineRange line, LexState state, std::vector<Token>& tokens)
 {
-    return HtmlLexer{LineScanner{text, line, tokens}, tokens, state}.run();
+    return HtmlLexer{markup, LineScanner{text, line, tokens}, tokens, state}.run();
 }
 
 }  // namespace previewer::detail

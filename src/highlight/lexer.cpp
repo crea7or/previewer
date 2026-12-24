@@ -12,9 +12,24 @@ LexState lex_line(Language language, std::wstring_view text, LineRange line, Lex
     case Language::cpp:
     case Language::rust:
     case Language::javascript:
-    case Language::typescript: return detail::lex_clike(language, text, line, state, tokens);
+    case Language::typescript:
+    case Language::csharp:
+    case Language::java:
+    case Language::go: return detail::lex_clike(language, text, line, state, tokens);
     case Language::css: return detail::lex_css(text, line, state, tokens);
-    case Language::html: return detail::lex_html(text, line, state, tokens);
+    case Language::html: return detail::lex_markup(detail::Markup::html, text, line, state, tokens);
+    case Language::xml: return detail::lex_markup(detail::Markup::xml, text, line, state, tokens);
+    case Language::markdown: return detail::lex_markdown(text, line, state, tokens);
+    case Language::python: return detail::lex_python(text, line, state, tokens);
+    case Language::sql: return detail::lex_sql(text, line, state, tokens);
+    case Language::shell: return detail::lex_shell(text, line, state, tokens);
+    case Language::powershell: return detail::lex_powershell(text, line, state, tokens);
+    case Language::batch: return detail::lex_batch(text, line, state, tokens);
+    case Language::cmake: return detail::lex_cmake(text, line, state, tokens);
+    case Language::json: return detail::lex_json(text, line, state, tokens);
+    case Language::yaml: return detail::lex_yaml(text, line, state, tokens);
+    case Language::toml: return detail::lex_toml(text, line, state, tokens);
+    case Language::ini: return detail::lex_ini(text, line, state, tokens);
     case Language::plain: break;
     }
     return state;

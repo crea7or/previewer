@@ -1,6 +1,8 @@
 #include "core/text_decode.h"
 #include "views/views.h"
 
+#include <span>
+
 namespace previewer {
 namespace {
 
@@ -26,30 +28,38 @@ std::size_t size_limit(DocumentKind kind) noexcept
     return 16 * mebibyte;
 }
 
-std::unique_ptr<DocumentView> make_view(const FileType& type, std::span<const std::byte> bytes, bool truncated,
-                                        std::shared_ptr<Graphics> graphics)
+Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool truncated,
+                     std::shared_ptr<Graphics> graphics)
 {
-    if (is_transport_stream(bytes)) {
-        return make_message_view(L"This is a video file (MPEG transport stream), not TypeScript.",
-                                 std::move(graphics));
+    const auto message = [&graphics](const wchar_t* text) {
+        return Preview{.view = make_message_view(text, graphics)};
+    };
+    if (type.language == Language::typescript && is_transport_stream(bytes)) {
+        return message(L"This is a video file (MPEG transport stream), not TypeScript.");
     }
     auto text = decode_text(bytes);
     if (!text) {
-        return make_message_view(L"This file is not text and cannot be previewed.", std::move(graphics));
+        return message(L"This file is not text and cannot be previewed.");
     }
     if (text->empty()) {
-        return make_message_view(L"This file is empty.", std::move(graphics));
+        return message(L"This file is empty.");
     }
+    std::unique_ptr<DocumentView> view;
     if (type.kind == DocumentKind::markdown && !truncated) {
-        return make_markdown_view(std::move(*text), std::move(graphics));
+        view = make_markdown_view(*text, graphics);
+    } else if (type.kind == DocumentKind::svg && !truncated) {
+        view = make_svg_view(*text);
     }
-    if (type.kind == DocumentKind::svg && !truncated) {
-        if (auto view = make_svg_view(*text)) {
-            return view;
-        }
+    if (!view) {
+        // Also the fallback for broken or oversized Markdown and SVG.
+        return Preview{.view = make_text_view(std::move(*text), type.language, truncated, std::move(graphics))};
     }
-    // Also the fallback for broken or oversized Markdown and SVG.
-    return make_text_view(std::move(*text), type.language, truncated, std::move(graphics));
+    // Keep the bytes, not the text: they need half the memory and most users never look at the source.
+    auto make_source = [language = type.language, graphics = std::move(graphics),
+                        content = std::make_shared<const std::vector<std::byte>>(std::move(bytes))] {
+        return make_text_view(decode_text(*content).value_or(std::wstring{}), language, false, graphics);
+    };
+    return Preview{.view = std::move(view), .make_source = std::move(make_source)};
 }
 
 }  // namespace previewer

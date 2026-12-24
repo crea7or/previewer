@@ -17,7 +17,7 @@ using enum TokenKind;
 //   raw_string            C++: data = offset of the delimiter, count = its length
 //                         Rust: count = number of #
 // outer is 0 in code, raw_string and template_text.
-enum Mode : std::uint8_t { code, block_comment, raw_string, quoted, template_text };
+enum Mode : std::uint8_t { code, block_comment, raw_string, quoted, template_text, verbatim, multi_quote, backtick };
 
 constexpr std::uint16_t max_template_depth = 4;
 
@@ -91,6 +91,45 @@ constexpr auto ts_words = sorted(std::to_array<Word>({
     {L"NaN", constant}, {L"Infinity", constant},
 }));
 
+constexpr auto csharp_words = sorted(std::to_array<Word>({
+    {L"abstract"}, {L"as"}, {L"async"}, {L"await"}, {L"base"}, {L"break"}, {L"case"}, {L"catch"}, {L"checked"},
+    {L"class"}, {L"const"}, {L"continue"}, {L"default"}, {L"delegate"}, {L"do"}, {L"else"}, {L"enum"}, {L"event"},
+    {L"explicit"}, {L"extern"}, {L"finally"}, {L"fixed"}, {L"for"}, {L"foreach"}, {L"from"}, {L"get"},
+    {L"global"}, {L"goto"}, {L"if"}, {L"implicit"}, {L"in"}, {L"init"}, {L"interface"}, {L"internal"}, {L"is"},
+    {L"let"}, {L"lock"}, {L"nameof"}, {L"namespace"}, {L"new"}, {L"operator"}, {L"orderby"}, {L"out"},
+    {L"override"}, {L"params"}, {L"partial"}, {L"private"}, {L"protected"}, {L"public"}, {L"readonly"},
+    {L"record"}, {L"ref"}, {L"required"}, {L"return"}, {L"sealed"}, {L"select"}, {L"set"}, {L"sizeof"},
+    {L"stackalloc"}, {L"static"}, {L"struct"}, {L"switch"}, {L"this"}, {L"throw"}, {L"try"}, {L"typeof"},
+    {L"unchecked"}, {L"unsafe"}, {L"using"}, {L"var"}, {L"virtual"}, {L"volatile"}, {L"when"}, {L"where"},
+    {L"while"}, {L"with"}, {L"yield"}, {L"bool", type}, {L"byte", type}, {L"char", type}, {L"decimal", type},
+    {L"double", type}, {L"dynamic", type}, {L"float", type}, {L"int", type}, {L"long", type}, {L"nint", type},
+    {L"nuint", type}, {L"object", type}, {L"sbyte", type}, {L"short", type}, {L"string", type}, {L"uint", type},
+    {L"ulong", type}, {L"ushort", type}, {L"void", type}, {L"true", constant}, {L"false", constant},
+    {L"null", constant},
+}));
+
+constexpr auto java_words = sorted(std::to_array<Word>({
+    {L"abstract"}, {L"assert"}, {L"break"}, {L"case"}, {L"catch"}, {L"class"}, {L"continue"}, {L"default"},
+    {L"do"}, {L"else"}, {L"enum"}, {L"extends"}, {L"final"}, {L"finally"}, {L"for"}, {L"if"}, {L"implements"},
+    {L"import"}, {L"instanceof"}, {L"interface"}, {L"native"}, {L"new"}, {L"package"}, {L"permits"},
+    {L"private"}, {L"protected"}, {L"public"}, {L"record"}, {L"return"}, {L"sealed"}, {L"static"},
+    {L"strictfp"}, {L"super"}, {L"switch"}, {L"synchronized"}, {L"this"}, {L"throw"}, {L"throws"},
+    {L"transient"}, {L"try"}, {L"var"}, {L"volatile"}, {L"while"}, {L"yield"}, {L"boolean", type},
+    {L"byte", type}, {L"char", type}, {L"double", type}, {L"float", type}, {L"int", type}, {L"long", type},
+    {L"short", type}, {L"void", type}, {L"true", constant}, {L"false", constant}, {L"null", constant},
+}));
+
+constexpr auto go_words = sorted(std::to_array<Word>({
+    {L"break"}, {L"case"}, {L"chan"}, {L"const"}, {L"continue"}, {L"default"}, {L"defer"}, {L"else"},
+    {L"fallthrough"}, {L"for"}, {L"func"}, {L"go"}, {L"goto"}, {L"if"}, {L"import"}, {L"interface"}, {L"map"},
+    {L"package"}, {L"range"}, {L"return"}, {L"select"}, {L"struct"}, {L"switch"}, {L"type"}, {L"var"},
+    {L"any", type}, {L"bool", type}, {L"byte", type}, {L"comparable", type}, {L"complex128", type},
+    {L"complex64", type}, {L"error", type}, {L"float32", type}, {L"float64", type}, {L"int", type},
+    {L"int16", type}, {L"int32", type}, {L"int64", type}, {L"int8", type}, {L"rune", type}, {L"string", type},
+    {L"uint", type}, {L"uint16", type}, {L"uint32", type}, {L"uint64", type}, {L"uint8", type},
+    {L"uintptr", type}, {L"true", constant}, {L"false", constant}, {L"nil", constant}, {L"iota", constant},
+}));
+
 [[nodiscard]] std::span<const Word> words_of(Language language) noexcept
 {
     switch (language) {
@@ -98,23 +137,11 @@ constexpr auto ts_words = sorted(std::to_array<Word>({
     case Language::rust: return rust_words;
     case Language::javascript: return js_words;
     case Language::typescript: return ts_words;
+    case Language::csharp: return csharp_words;
+    case Language::java: return java_words;
+    case Language::go: return go_words;
     default: return cpp_words;
     }
-}
-
-[[nodiscard]] std::optional<TokenKind> find_word(std::span<const Word> words, std::wstring_view text) noexcept
-{
-    const auto found = std::ranges::lower_bound(words, text, {}, &Word::text);
-    return found != words.end() && found->text == text ? std::optional{found->kind} : std::nullopt;
-}
-
-// MAX_SIZE is a constant, HttpClient a type, anything else has no colour.
-[[nodiscard]] std::optional<TokenKind> guess_from_case(std::wstring_view word) noexcept
-{
-    if (!is_upper(word.front()) || word.size() < 2) {
-        return std::nullopt;
-    }
-    return std::ranges::any_of(word, is_lower) ? type : constant;
 }
 
 class CLikeLexer {
@@ -123,13 +150,17 @@ public:
         : scanner_{scanner}, state_{state}, words_{words_of(language)},
           is_rust_{language == Language::rust},
           is_script_{language == Language::javascript || language == Language::typescript},
-          is_cpp_{language == Language::cpp}
+          is_cpp_{language == Language::cpp},
+          is_c_family_{is_cpp_ || language == Language::c},
+          is_csharp_{language == Language::csharp},
+          is_java_{language == Language::java},
+          is_go_{language == Language::go}
     {
     }
 
     [[nodiscard]] LexState run()
     {
-        if (state_.mode == code && !is_rust_ && !is_script_) {
+        if (state_.mode == code && (is_c_family_ || is_csharp_)) {
             lex_directive();
         }
         while (!scanner_.done()) {
@@ -137,6 +168,9 @@ public:
             case block_comment: continue_comment(scanner_.position()); break;
             case raw_string: continue_raw_string(scanner_.position()); break;
             case quoted: continue_quoted(scanner_.position()); break;
+            case verbatim: continue_verbatim(scanner_.position()); break;
+            case multi_quote: continue_multi_quote(scanner_.position()); break;
+            case backtick: continue_backtick(scanner_.position()); break;
             case template_text: continue_template(scanner_.position()); break;
             default: lex_code(); break;
             }
@@ -161,6 +195,10 @@ private:
         const std::size_t name = scanner_.position();
         scanner_.skip_while(is_word);
         const auto directive = scanner_.text().substr(name, scanner_.position() - name);
+        if (directive == L"error" || directive == L"warning" || directive == L"region" ||
+            directive == L"endregion") {
+            scanner_.move_to_end();  // free text
+        }
         scanner_.emit(start, preprocessor);
         if (directive == L"include") {
             scanner_.skip_while(is_space);
@@ -193,6 +231,16 @@ private:
         } else if (is_digit(ch) || (ch == L'.' && is_digit(next))) {
             lex_number();
             after_value_ = true;
+        } else if (is_csharp_ && lex_csharp_string()) {
+            return;
+        } else if (is_java_ && scanner_.looking_at(LR"(""")")) {
+            scanner_.advance(3);
+            state_ = LexState{.count = 3, .mode = multi_quote, .outer = 1};
+            continue_multi_quote(start);
+        } else if (ch == L'`' && is_go_) {
+            scanner_.advance();
+            state_.mode = backtick;
+            continue_backtick(start);
         } else if (is_word_start(ch)) {
             lex_word();
         } else if (ch == L'"' || ch == L'\'') {
@@ -206,7 +254,7 @@ private:
         } else if (is_rust_ && ch == L'#' && (next == L'[' || (next == L'!' && scanner_.peek(2) == L'['))) {
             scanner_.skip_past(L"]");
             scanner_.emit(start, preprocessor);
-        } else if (is_script_ && ch == L'@' && is_word_start(next)) {
+        } else if ((is_script_ || is_java_) && ch == L'@' && is_word_start(next)) {
             scanner_.advance();
             scanner_.skip_while(is_word);
             scanner_.emit(start, preprocessor);
@@ -248,7 +296,7 @@ private:
             if (exponent && (next == L'+' || next == L'-')) {
                 scanner_.advance(2);
             } else if (ch == L'.' ? !(is_rust_ && !is_digit(next)) && next != L'.'
-                                  : is_word(ch) || (ch == L'\'' && is_word(next) && !is_script_ && !is_rust_)) {
+                                  : is_word(ch) || (ch == L'\'' && is_word(next) && is_c_family_)) {
                 scanner_.advance();
             } else {
                 break;
@@ -315,7 +363,7 @@ private:
             }
             return false;
         }
-        if (next != L'"' && next != L'\'') {
+        if (!is_c_family_ || (next != L'"' && next != L'\'')) {
             return false;
         }
         const bool raw = is_cpp_ && prefix.ends_with(L'R');
@@ -340,6 +388,73 @@ private:
         scanner_.advance(length + 2);
         continue_raw_string(start);
         return true;
+    }
+
+    // @"..", $"..", $@".." and """..""". Leaves ordinary strings to lex_quote().
+    [[nodiscard]] bool lex_csharp_string()
+    {
+        const std::size_t start = scanner_.position();
+        const auto rest = scanner_.rest();
+        const auto open = rest.find_first_not_of(L"$@");
+        if (open == std::wstring_view::npos || rest[open] != L'"') {
+            return false;
+        }
+        const auto after = rest.find_first_not_of(L'"', open);
+        const std::size_t quotes = (after == std::wstring_view::npos ? rest.size() : after) - open;
+        if (rest.substr(0, open).find(L'@') != std::wstring_view::npos) {
+            scanner_.advance(open + 1);
+            state_.mode = verbatim;
+            continue_verbatim(start);
+        } else if (quotes >= 3) {
+            scanner_.advance(open + quotes);
+            state_ = LexState{.count = static_cast<std::uint16_t>(std::min<std::size_t>(quotes, 0xFFFF)),
+                              .mode = multi_quote};
+            continue_multi_quote(start);
+        } else {
+            scanner_.advance(open);
+            lex_quote(start, L'"');
+        }
+        return true;
+    }
+
+    // C# verbatim string: only "" is special.
+    void continue_verbatim(std::size_t start)
+    {
+        while (scanner_.skip_past(L"\"")) {
+            if (scanner_.peek() != L'"') {
+                state_ = LexState{};
+                break;
+            }
+            scanner_.advance();
+        }
+        scanner_.emit(start, string);
+    }
+
+    // Ends at `count` quotes in a row; `outer` says if backslashes escape.
+    void continue_multi_quote(std::size_t start)
+    {
+        while (!scanner_.done()) {
+            const wchar_t ch = scanner_.peek();
+            if (ch != L'"') {
+                scanner_.advance(ch == L'\\' && state_.outer != 0 ? 2 : 1);
+                continue;
+            }
+            const std::size_t quotes = scanner_.position();
+            scanner_.skip_while([](wchar_t c) { return c == L'"'; });
+            if (scanner_.position() - quotes >= state_.count) {
+                state_ = LexState{};
+                break;
+            }
+        }
+        scanner_.emit(start, string);
+    }
+
+    void continue_backtick(std::size_t start)
+    {
+        if (scanner_.skip_past(L"`")) {
+            state_ = LexState{};
+        }
+        scanner_.emit(start, string);
     }
 
     void lex_quote(std::size_t start, wchar_t quote)
@@ -483,6 +598,10 @@ private:
     bool is_rust_;
     bool is_script_;
     bool is_cpp_;
+    bool is_c_family_;
+    bool is_csharp_;
+    bool is_java_;
+    bool is_go_;
     bool after_value_ = false;  // a '/' here divides instead of starting a regex
 };
 

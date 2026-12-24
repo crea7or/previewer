@@ -31,7 +31,7 @@ public:
     [[nodiscard]] DocumentSize size() const noexcept override { return {}; }
     void prepare(const Viewport&) override {}
 
-    void paint(ID2D1RenderTarget& target, const Viewport&) const override
+    void paint(ID2D1RenderTarget& target, const Viewport&, const Highlights&) const override
     {
         if (text_ && brush_) {
             target.DrawTextLayout(D2D1::Point2F(margin, top_), text_.Get(), brush_.Get());

@@ -1,5 +1,5 @@
 // Per-user registration under HKEY_CURRENT_USER; no administrator rights needed.
-// A handler that already owns an extension is remembered and put back on removal.
+// A handler that already owns a file type is remembered and put back on removal.
 
 #include "shell/registration.h"
 
@@ -9,6 +9,7 @@
 
 #include <shlobj.h>
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -22,6 +23,16 @@ constexpr wchar_t handler_list_key[] = L"Software\\Microsoft\\Windows\\CurrentVe
 constexpr wchar_t preview_handler_category[] = L"{8895b1c6-b41f-4c1c-a562-0d564250836f}";
 constexpr wchar_t prevhost_app_id[] = L"{6d2b5079-2f0b-48dd-ab7f-97cec514d30b}";  // 64-bit prevhost.exe
 constexpr wchar_t previous_value[] = L"PreviewerReplaced";
+
+// Windows has its own preview handler on these file classes, and a handler on the class wins
+// over one on the extension. No other extensions use them.
+constexpr std::array<std::wstring_view, 2> script_classes{L"batfile", L"cmdfile"};
+
+// Windows shows these as rendered pages, which is more useful than their source.
+[[nodiscard]] bool is_left_to_windows(const FileType& type) noexcept
+{
+    return type.extension == L".html" || type.extension == L".htm";
+}
 
 struct KeyCloser {
     void operator()(HKEY key) const noexcept { ::RegCloseKey(key); }
@@ -110,21 +121,22 @@ void register_class(const HandlerClass& handler, const std::wstring& dll_path)
     set_text(create_key(handler_list_key).get(), handler.id_text, handler.name);
 }
 
-void register_extension(const FileType& type)
+// `name` is an extension or a file class.
+void register_type(std::wstring_view name, DocumentKind kind)
 {
     const std::wstring path =
-        std::wstring{classes_key} + std::wstring{type.extension} + L"\\ShellEx\\" + preview_handler_category;
+        std::wstring{classes_key} + std::wstring{name} + L"\\ShellEx\\" + preview_handler_category;
     const UniqueKey key = create_key(path);
     if (const auto current = get_text(key.get(), nullptr); current && !current->empty() && !is_ours(*current)) {
         set_text(key.get(), previous_value, *current);
     }
-    set_text(key.get(), nullptr, class_for(type.kind).id_text);
+    set_text(key.get(), nullptr, class_for(kind).id_text);
 }
 
-void unregister_extension(const FileType& type)
+void unregister_type(std::wstring_view name)
 {
-    const std::wstring extension = std::wstring{classes_key} + std::wstring{type.extension};
-    const std::wstring shell_ex = extension + L"\\ShellEx";
+    const std::wstring type_key = std::wstring{classes_key} + std::wstring{name};
+    const std::wstring shell_ex = type_key + L"\\ShellEx";
     const std::wstring path = shell_ex + L"\\" + preview_handler_category;
     {
         const UniqueKey key = open_key(path);
@@ -144,7 +156,7 @@ void unregister_extension(const FileType& type)
     }
     delete_key_if_empty(path);
     delete_key_if_empty(shell_ex);
-    delete_key_if_empty(extension);
+    delete_key_if_empty(type_key);
 }
 
 void notify_shell() noexcept
@@ -160,7 +172,14 @@ void register_handlers(const std::wstring& dll_path)
         register_class(handler, dll_path);
     }
     for (const FileType& type : supported_file_types()) {
-        register_extension(type);
+        if (is_left_to_windows(type)) {
+            unregister_type(type.extension);  // earlier versions took it
+        } else {
+            register_type(type.extension, type.kind);
+        }
+    }
+    for (const std::wstring_view name : script_classes) {
+        register_type(name, DocumentKind::source);
     }
     notify_shell();
 }
@@ -168,7 +187,10 @@ void register_handlers(const std::wstring& dll_path)
 void unregister_handlers()
 {
     for (const FileType& type : supported_file_types()) {
-        unregister_extension(type);
+        unregister_type(type.extension);
+    }
+    for (const std::wstring_view name : script_classes) {
+        unregister_type(name);
     }
     const UniqueKey list = open_key(handler_list_key);
     for (const HandlerClass& handler : handler_classes) {

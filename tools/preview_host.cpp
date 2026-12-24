@@ -31,6 +31,8 @@ constexpr wchar_t usage[] =
     L"  --png <path>       save a picture and exit\n"
     L"  --pages N          scroll down N pages first\n"
     L"  --end              scroll to the end first\n"
+    L"  --source           show the source of a Markdown or SVG file\n"
+    L"  --find TEXT        search for a text first\n"
     L"  --zoom N           zoom in N steps first (negative: out)\n"
     L"  --low-integrity    run with the restricted rights prevhost.exe has\n"
     L"  --stress N         open, resize and close the file N times, then report resource use\n";
@@ -45,6 +47,8 @@ struct Options {
     int zoom = 0;
     int stress = 0;
     bool end = false;
+    bool source = false;
+    std::wstring find;
     bool low_integrity = false;
 };
 
@@ -62,6 +66,10 @@ struct Options {
             options.low_integrity = true;
         } else if (argument == L"--end") {
             options.end = true;
+        } else if (argument == L"--source") {
+            options.source = true;
+        } else if (argument == L"--find" && has_value) {
+            options.find = arguments[++i];
         } else if (argument == L"--png" && has_value) {
             options.png = arguments[++i];
         } else if (argument == L"--pages" && has_value) {
@@ -321,6 +329,15 @@ void run(const Options& options)
     ::wprintf(L"load %.1f ms, first paint %.1f ms\n", milliseconds(loaded - start), milliseconds(painted - loaded));
 
     ::SetWindowLongPtrW(frame, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(handler.Get()));
+    if (options.source) {
+        ::SendMessageW(preview, WM_KEYDOWN, 'S', 0);
+    }
+    if (!options.find.empty()) {
+        ::SendMessageW(preview, WM_KEYDOWN, VK_F3, 0);  // opens the search box and gives it the focus
+        for (const wchar_t ch : options.find) {
+            ::SendMessageW(::GetFocus(), WM_CHAR, ch, 0);
+        }
+    }
     if (options.zoom != 0) {
         const auto wheel = static_cast<WORD>(static_cast<short>(options.zoom * WHEEL_DELTA));
         ::SendMessageW(preview, WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, wheel), 0);

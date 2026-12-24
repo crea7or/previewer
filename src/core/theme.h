@@ -36,8 +36,11 @@ enum class ThemeColor : std::uint8_t {
     important,
     warning,
     caution,
+    selection,
+    match,
+    current_match,
 };
-inline constexpr std::size_t theme_color_count = static_cast<std::size_t>(ThemeColor::caution) + 1;
+inline constexpr std::size_t theme_color_count = static_cast<std::size_t>(ThemeColor::current_match) + 1;
 
 struct Theme {
     bool dark = false;

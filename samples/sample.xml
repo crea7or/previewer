@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A comment
+     on two lines -->
+<Project Sdk="Demo" xmlns:x="urn:x">
+  <x:Item Include="a.cs" Exclude='b.cs'/>
+  <Text>Fish &amp; chips</Text>
+  <script>if (this is not JavaScript)</script>
+  <![CDATA[ raw <text>
+     more ]]>
+</Project>

@@ -1,0 +1,15 @@
+# Package
+[package]
+name = "previewer"
+version = "0.2.0"
+released = 1979-05-27T07:32:00Z
+text = """
+several "quoted"
+lines"""
+
+[[dependencies."a.b"]]
+features = [
+  ["x", 'y\z'],
+  [1_000, 3.14, true],
+]
+inline = { path = '..', optional = false }

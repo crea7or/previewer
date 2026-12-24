@@ -48,13 +48,19 @@ add_library(previewer_core STATIC
     src/core/file_type.cpp
     src/core/graphics.cpp
     src/core/preview_window.cpp
+    src/core/search_bar.cpp
     src/core/stream_reader.cpp
     src/core/text_decode.cpp
+    src/core/text_search.cpp
     src/core/theme.cpp
     src/highlight/clike_lexer.cpp
     src/highlight/css_lexer.cpp
+    src/highlight/data_lexers.cpp
     src/highlight/html_lexer.cpp
     src/highlight/lexer.cpp
+    src/highlight/markdown_lexer.cpp
+    src/highlight/script_lexers.cpp
+    src/views/highlights.cpp
     src/views/image.cpp
     src/views/markdown_document.cpp
     src/views/markdown_view.cpp
@@ -66,7 +72,7 @@ add_library(previewer_core STATIC
 target_include_directories(previewer_core PUBLIC src)
 target_link_libraries(previewer_core
     PUBLIC previewer_options
-    PRIVATE md4c lunasvg d2d1 dwrite windowscodecs crypt32 shell32 user32 gdi32 uxtheme ole32 advapi32)
+    PRIVATE md4c lunasvg d2d1 dwrite windowscodecs crypt32 shell32 user32 gdi32 uxtheme ole32 advapi32 comctl32)
 
 add_library(previewer SHARED
     src/shell/dll_main.cpp

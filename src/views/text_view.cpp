@@ -3,6 +3,7 @@
 
 #include "core/error.h"
 #include "highlight/lexer.h"
+#include "views/highlights.h"
 #include "views/views.h"
 
 #include <algorithm>
@@ -26,7 +27,7 @@ constexpr unsigned max_row_columns = 1000;
 class TextView final : public DocumentView {
 public:
     TextView(std::wstring text, Language language, bool truncated, std::shared_ptr<Graphics> graphics)
-        : text_{std::move(text)}, language_{language}, graphics_{std::move(graphics)},
+        : text_{std::move(text)}, content_size_{text_.size()}, language_{language}, graphics_{std::move(graphics)},
           format_{graphics_->make_format(graphics_->code_font(), font_size)},
           number_format_{graphics_->make_format(graphics_->code_font(), font_size)}
     {
@@ -73,7 +74,7 @@ public:
         first_cached_ = first;
     }
 
-    void paint(ID2D1RenderTarget& target, const Viewport& viewport) const override
+    void paint(ID2D1RenderTarget& target, const Viewport& viewport, const Highlights& highlights) const override
     {
         if (!brushes_) {
             return;
@@ -84,6 +85,7 @@ public:
                                       static_cast<double>(first_cached_ + index) * row_height() - viewport.y);
         };
         for (std::size_t i = 0; i < rows_cache_.size(); ++i) {
+            paint_row_highlights(target, highlights, i, D2D1::Point2F(x, y_of(i)));
             target.DrawTextLayout(D2D1::Point2F(x, y_of(i)), rows_cache_[i].text.Get(), (*brushes_)[ThemeColor::text],
                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
@@ -98,11 +100,42 @@ public:
         }
     }
 
+    [[nodiscard]] std::wstring_view text() override { return std::wstring_view{text_}.substr(0, content_size_); }
+
+    [[nodiscard]] std::size_t position_at(double x, double y) override
+    {
+        const double row = std::floor((y - static_cast<double>(padding)) / row_height());
+        if (row < 0.0) {
+            return 0;
+        }
+        if (row >= static_cast<double>(rows_.size())) {
+            return content_size_;
+        }
+        const auto index = static_cast<std::size_t>(row);
+        const auto left = static_cast<float>(x - static_cast<double>(gutter_width_ + padding));
+        const std::size_t offset = left <= 0.0F ? 0 : offset_at(*layout_of(index).Get(), left, 0.0F);
+        return std::min(rows_[index].start + std::min<std::size_t>(offset, rows_[index].length), content_size_);
+    }
+
+    [[nodiscard]] DocumentRect locate(std::size_t position) override
+    {
+        const std::size_t index = row_of(position);
+        const auto offset = static_cast<UINT32>(std::min<std::size_t>(position - rows_[index].start, rows_[index].length));
+        float x = 0.0F;
+        float y = 0.0F;
+        DWRITE_HIT_TEST_METRICS hit{};
+        check(layout_of(index)->HitTestTextPosition(offset, FALSE, &x, &y, &hit));
+        return {static_cast<double>(gutter_width_ + padding + x),
+                static_cast<double>(padding) + static_cast<double>(index) * row_height(), hit.width, row_height_};
+    }
+
 private:
     struct Row {
         std::uint32_t start = 0;
         std::uint32_t length = 0;
         std::uint32_t line = 0;
+
+        [[nodiscard]] std::uint32_t end() const noexcept { return start + length; }
     };
     struct CachedRow {
         ComPtr<IDWriteTextLayout> text;
@@ -110,6 +143,38 @@ private:
     };
 
     [[nodiscard]] double row_height() const noexcept { return static_cast<double>(row_height_); }
+
+    [[nodiscard]] std::size_t row_of(std::size_t position) const noexcept
+    {
+        const auto next = std::ranges::upper_bound(rows_, position, {}, &Row::start);
+        return static_cast<std::size_t>(next - rows_.begin()) - 1;  // the first row starts at 0
+    }
+
+    // Uncoloured unless the row is on the screen.
+    [[nodiscard]] ComPtr<IDWriteTextLayout> layout_of(std::size_t index) const
+    {
+        if (index >= first_cached_ && index - first_cached_ < rows_cache_.size()) {
+            return rows_cache_[index - first_cached_].text;
+        }
+        return graphics_->make_layout(std::wstring_view{text_}.substr(rows_[index].start, rows_[index].length),
+                                      *format_.Get(), 1.0e6F);
+    }
+
+    void paint_row_highlights(ID2D1RenderTarget& target, const Highlights& highlights, std::size_t cached,
+                              D2D1_POINT_2F origin) const
+    {
+        const Row& row = rows_[first_cached_ + cached];
+        IDWriteTextLayout& layout = *rows_cache_[cached].text.Get();
+        paint_highlights(target, *brushes_, highlights, layout, TextRange{row.start, row.end()}, origin);
+        // A selected line break shows as a narrow box, which also makes empty lines visible.
+        const TextRange& selection = highlights.selection;
+        const bool ends_line = row.end() < content_size_ && text_[row.end()] == L'\n';
+        if (ends_line && selection.begin <= row.end() && selection.end > row.end()) {
+            const float left = origin.x + metrics_of(layout).widthIncludingTrailingWhitespace;
+            target.FillRectangle(D2D1::RectF(left, origin.y, left + column_width_ * 0.6F, origin.y + row_height_),
+                                 (*brushes_)[ThemeColor::selection]);
+        }
+    }
 
     void measure_font()
     {
@@ -156,10 +221,10 @@ private:
         }
         if (row_start < size || rows_.empty()) {
             end_row(size);
+            line_starts_.push_back(size + 1);  // as if a line break followed
         } else {
-            line_starts_.pop_back();  // the last line break ends the file, it starts no line
+            line_starts_.back() = size;  // the last line break ends the file, it starts no line
         }
-        line_starts_.push_back(size + 1);  // lets line_range() treat the last line like any other
         line_states_.push_back(LexState{});
 
         const auto digits = std::to_wstring(line_count()).size();
@@ -220,6 +285,7 @@ private:
     }
 
     std::wstring text_;
+    std::size_t content_size_;  // without the note about a truncated file
     Language language_;
     std::shared_ptr<Graphics> graphics_;
     ComPtr<IDWriteTextFormat> format_;
