@@ -19,7 +19,7 @@ if (-not $vs) { throw 'Visual Studio with the C++ tools was not found.' }
 
 $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 $steps = @("cmake --preset $Preset -B $tree", "cmake --build $tree")
-if ($Preset -ne 'analyze') { $steps += "ctest --test-dir $tree --output-on-failure" }
+if ($Preset -ne 'analyze') { $steps += "ctest --test-dir $tree --output-on-failure --parallel 4" }
 if ($Preset -eq 'release' -and -not $NoInstall) { $steps += "cmake --install $tree" }
 
 Push-Location $root

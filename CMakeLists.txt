@@ -52,13 +52,13 @@ add_library(previewer_core STATIC
     src/core/byte_source.cpp
     src/core/commands.cpp
     src/core/desktop.cpp
-    src/core/page.cpp
     src/core/graphics.cpp
     src/core/outline_panel.cpp
+    src/core/page.cpp
     src/core/preview_input.cpp
     src/core/preview_window.cpp
-    src/core/settings.cpp
     src/core/search_bar.cpp
+    src/core/settings.cpp
     src/core/stream_source.cpp
     src/core/text_decode.cpp
     src/core/text_search.cpp
@@ -127,12 +127,18 @@ target_link_libraries(preview_host PRIVATE previewer_core ole32 user32 gdi32 shl
 add_dependencies(preview_host previewer previewer_svg)
 
 include(CTest)
-add_executable(previewer_tests tests/tests.cpp src/shell/registration.cpp src/shell/thumbnail_provider.cpp
+set(test_areas core highlight document picture program registration window random)
+list(TRANSFORM test_areas REPLACE "(.+)" "tests/\\1_tests.cpp" OUTPUT_VARIABLE test_files)
+add_executable(previewer_tests tests/main.cpp tests/test.cpp ${test_files}
+    src/shell/registration.cpp src/shell/thumbnail_provider.cpp
     src/worker/image_decoder.cpp src/worker/image_scaler.cpp src/worker/svg_guard.cpp)
+target_include_directories(previewer_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(previewer_tests SYSTEM PRIVATE third_party/bcdec)
 add_dependencies(previewer_tests previewer_svg)
 target_link_libraries(previewer_tests PRIVATE previewer_core md4c advapi32 shell32 shlwapi ole32 gdi32)
-add_test(NAME previewer_tests COMMAND previewer_tests)
+foreach(area IN LISTS test_areas)
+    add_test(NAME ${area} COMMAND previewer_tests ${area})
+endforeach()
 
 install(TARGETS previewer previewer_svg RUNTIME DESTINATION .)
 install(TARGETS preview_host RUNTIME DESTINATION .)

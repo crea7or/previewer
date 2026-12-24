@@ -1,0 +1,498 @@
+// Tests of the preview window, with real messages on a desktop of its own.
+
+#include "tests/test.h"
+#include "core/error.h"
+#include "core/preview_window.h"
+#include "formats/format.h"
+#include "formats/open_content.h"
+#include "views/views.h"
+
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace previewer::tests {
+namespace {
+
+// All other keys count as released, whatever the user is typing meanwhile.
+void hold_key(int key, bool down)
+{
+    std::array<BYTE, 256> keys{};
+    keys[static_cast<std::size_t>(key)] = down ? 0x80 : 0;
+    ::SetKeyboardState(keys.data());
+}
+
+bool press(PreviewWindow& window, UINT key, int modifier = 0)
+{
+    if (modifier != 0) {
+        hold_key(modifier, true);
+    }
+    const bool handled = window.handle_key(key);
+    if (modifier != 0) {
+        hold_key(modifier, false);
+    }
+    return handled;
+}
+
+[[nodiscard]] std::wstring clipboard_text()
+{
+    std::wstring text;
+    if (::OpenClipboard(nullptr) != FALSE) {
+        if (const HANDLE data = ::GetClipboardData(CF_UNICODETEXT); data != nullptr) {
+            text = static_cast<const wchar_t*>(::GlobalLock(data));
+            ::GlobalUnlock(data);
+        }
+        ::CloseClipboard();
+    }
+    return text;
+}
+
+[[nodiscard]] HWND search_edit(const PreviewWindow& window) noexcept
+{
+    const HWND bar = ::FindWindowExW(window.handle(), nullptr, L"PreviewerSearchBar", nullptr);
+    return bar != nullptr ? ::FindWindowExW(bar, nullptr, L"EDIT", nullptr) : nullptr;
+}
+
+void test_selection(PreviewWindow& window)
+{
+    const auto mouse = [&window](UINT message, int x, int y, WPARAM keys = MK_LBUTTON) {
+        ::SendMessageW(window.handle(), message, keys, MAKELPARAM(x, y));
+    };
+    const std::string source = "alpha beta\r\n\tgamma\r\n\r\n" + std::string(2500, 'x') + "\r\nend";
+    const std::wstring wide{source.begin(), source.end()};
+    window.show(preview_of(L"a.cpp", source));
+    CHECK(window.selected_text().empty());
+    CHECK(!press(window, 'C', VK_CONTROL));
+    CHECK(press(window, 'A', VK_CONTROL));
+    CHECK(window.selected_text() == wide);  // no line numbers, no breaks inside the long line
+    CHECK(press(window, 'C', VK_CONTROL));
+    CHECK(clipboard_text() == wide);
+    CHECK(press(window, VK_ESCAPE));
+    CHECK(window.selected_text().empty());
+    CHECK(!press(window, VK_ESCAPE));
+
+    mouse(WM_LBUTTONDBLCLK, 60, 15);
+    mouse(WM_LBUTTONUP, 60, 15);
+    CHECK(window.selected_text() == L"alpha");
+    mouse(WM_LBUTTONDOWN, 1, 15);
+    mouse(WM_MOUSEMOVE, 590, 32);
+    CHECK(window.selected_text() == L"alpha beta\r\n\tgamma");
+    mouse(WM_LBUTTONUP, 590, 32);
+    mouse(WM_MOUSEMOVE, 1, 15);
+    CHECK(window.selected_text() == L"alpha beta\r\n\tgamma");
+    mouse(WM_LBUTTONDOWN, 590, 15, MK_LBUTTON | MK_SHIFT);
+    mouse(WM_LBUTTONUP, 590, 15, MK_SHIFT);
+    CHECK(window.selected_text() == L"alpha beta");
+    mouse(WM_LBUTTONDOWN, 60, 15);
+    mouse(WM_LBUTTONUP, 60, 15);
+    CHECK(window.selected_text().empty());
+    CHECK(!press(window, 'C', VK_CONTROL));
+    CHECK(clipboard_text() == wide);
+
+    const auto as_source = [](const std::wstring&, bool, const std::shared_ptr<Graphics>&) { return nullptr; };
+    window.show(open_text(Language::cpp, FileContent{bytes_of("cut"), true}, as_source)(Graphics::shared()));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text() == L"cut");
+
+    window.show(preview_of(L"a.md", "# T *i*\n\n- a\n- b\n\n|x|y|\n|-|-|\n|1|2|\n\n---\n\n```c\nint a;\nb\n```\n"));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text() == L"T i\r\na\r\nb\r\nx\ty\r\n1\t2\r\nint a;\r\nb");
+    ::RedrawWindow(window.handle(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    mouse(WM_LBUTTONDOWN, 1, 1);
+    mouse(WM_MOUSEMOVE, 590, 390);
+    CHECK(window.selected_text() == L"T i\r\na\r\nb\r\nx\ty\r\n1\t2\r\nint a;\r\nb");
+    mouse(WM_LBUTTONUP, 590, 390);
+}
+
+void test_search_box(PreviewWindow& window)
+{
+    window.show(preview_of(L"a.cpp", "one two\nTwo\nthree TWO x"));
+    ::SendMessageW(window.handle(), WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(85, 15));
+    ::SendMessageW(window.handle(), WM_LBUTTONUP, 0, MAKELPARAM(85, 15));
+    CHECK(window.selected_text() == L"two");
+    CHECK(press(window, 'F', VK_CONTROL));
+    const HWND edit = search_edit(window);
+    CHECK(edit != nullptr);
+    std::array<wchar_t, 16> query{};
+    ::GetWindowTextW(edit, query.data(), static_cast<int>(query.size()));
+    CHECK(std::wstring{query.data()} == L"two");
+    CHECK(::GetFocus() == edit);
+    CHECK(window.selected_text() == L"two");
+    ::SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
+    CHECK(window.selected_text() == L"Two");
+    ::SendMessageW(edit, WM_KEYDOWN, VK_F3, 0);
+    CHECK(window.selected_text() == L"TWO");
+    ::SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
+    CHECK(window.selected_text() == L"two");  // starts again
+    press(window, VK_F3, VK_SHIFT);
+    CHECK(window.selected_text() == L"TWO");
+
+    ::SetWindowTextW(edit, L"nothing");
+    CHECK(window.selected_text().empty());
+    ::SetWindowTextW(edit, L"THREE");
+    CHECK(window.selected_text() == L"three");
+    CHECK(press(window, VK_ESCAPE));
+    CHECK(search_edit(window) == nullptr);
+    CHECK(::GetFocus() == window.handle());
+    CHECK(window.selected_text() == L"three");
+    CHECK(press(window, VK_F3));  // searches for the last text again
+    CHECK(search_edit(window) != nullptr);
+    CHECK(window.selected_text() == L"three");
+    press(window, VK_ESCAPE);
+}
+
+void repaint(const PreviewWindow& window)
+{
+    ::RedrawWindow(window.handle(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+}
+
+void test_table_view(PreviewWindow& window)
+{
+    std::string csv = "name,\"long name, quoted\",number\n";
+    for (int i = 1; i <= 2000; ++i) {
+        csv += "row " + std::to_string(i) + ",x," + std::to_string(i) + "\n";
+    }
+    window.show(preview_of(L"a.csv", csv));
+    repaint(window);
+    const auto click = [&window](int x, int y) {
+        ::SendMessageW(window.handle(), WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(x, y));
+        ::SendMessageW(window.handle(), WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+        return window.selected_text();
+    };
+    CHECK(click(70, 10) == L"name");
+    CHECK(click(60, 35) == L"row");
+    press(window, VK_NEXT);
+    press(window, VK_NEXT);
+    repaint(window);
+    CHECK(click(70, 10) == L"name");  // stays in place
+    CHECK(press(window, 'F', VK_CONTROL));
+    ::SetWindowTextW(search_edit(window), L"row 1999");
+    repaint(window);
+    CHECK(window.selected_text() == L"row 1999");
+    CHECK(::GetScrollPos(window.handle(), SB_VERT) > 10'000);
+    press(window, VK_ESCAPE);
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"name\tlong name, quoted\tnumber\r\nrow 1\tx\t1\r\n"));
+    CHECK(press(window, 'S'));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"name,\"long name"));
+}
+
+void test_outline_panel(PreviewWindow& window)
+{
+    const auto list = [&window] {
+        const HWND panel = ::FindWindowExW(window.handle(), nullptr, L"PreviewerOutline", nullptr);
+        return panel != nullptr ? ::FindWindowExW(panel, nullptr, L"LISTBOX", nullptr) : nullptr;
+    };
+    const auto choose = [&list](WPARAM index) {
+        ::SendMessageW(list(), LB_SETCURSEL, index, 0);
+        ::SendMessageW(::GetParent(list()), WM_COMMAND, MAKEWPARAM(0, LBN_SELCHANGE), 0);
+    };
+    std::string markdown = "## One\n";
+    for (int i = 0; i < 200; ++i) {
+        markdown += "\ntext\n";
+    }
+    markdown += "\n### Two\n" + markdown;
+    window.show(preview_of(L"a.md", markdown));
+    CHECK(press(window, 'O'));
+    CHECK(list() != nullptr);
+    CHECK(::GetFocus() == list());
+    CHECK(::SendMessageW(list(), LB_GETCOUNT, 0, 0) == 3);
+    CHECK(::SendMessageW(list(), LB_GETITEMDATA, 1, 0) == 1);
+    choose(1);
+    const int two = ::GetScrollPos(window.handle(), SB_VERT);
+    CHECK(two > 1000);
+    CHECK(press(window, 'S'));  // the source has the same headings
+    CHECK(::SendMessageW(list(), LB_GETCOUNT, 0, 0) == 3);
+    choose(2);
+    CHECK(::GetScrollPos(window.handle(), SB_VERT) > 1000);
+    CHECK(press(window, VK_ESCAPE));
+    CHECK(list() == nullptr);
+    CHECK(::GetFocus() == window.handle());
+    window.show(preview_of(L"a.cpp", "int a;"));
+    CHECK(press(window, 'O'));
+    choose(0);  // "(nothing found)"
+    window.show(preview_of(L"a.txt", "text"));
+    CHECK(list() == nullptr);
+    CHECK(!press(window, 'O'));
+}
+
+void test_source_view(PreviewWindow& window)
+{
+    const auto scroll_position = [&window] { return ::GetScrollPos(window.handle(), SB_VERT); };
+    std::string markdown = "# Title\n";
+    for (int i = 0; i < 300; ++i) {
+        markdown += "\nline *" + std::to_string(i) + "*\n";
+    }
+    window.show(preview_of(L"a.md", markdown));
+    press(window, VK_NEXT);
+    press(window, VK_NEXT);
+    const int formatted = scroll_position();
+    CHECK(formatted > 0);
+    CHECK(press(window, 'S'));
+    CHECK(scroll_position() == 0);
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"# Title\r\n"));
+    press(window, VK_NEXT);
+    const int source = scroll_position();
+    CHECK(press(window, 'S'));
+    CHECK(scroll_position() == formatted);
+    CHECK(window.selected_text().empty());
+    CHECK(press(window, 'S'));
+    CHECK(scroll_position() == source);
+
+    window.show(preview_of(L"a.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect/></svg>"));
+    CHECK(!press(window, 'F', VK_CONTROL));
+    CHECK(!press(window, 'A', VK_CONTROL));
+    CHECK(press(window, 'S'));
+    CHECK(press(window, 'F', VK_CONTROL));
+    CHECK(press(window, 'S'));  // no text to search in: closes the search box
+    CHECK(search_edit(window) == nullptr);
+    window.show(preview_of(L"a.json", "[{\"a\":\"" + std::string(100, 'x') + "\"}]"));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"[\r\n  {\r\n    \"a\": \"xx"));
+    CHECK(press(window, 'S'));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"[{\"a\":\"xx"));
+    window.show(preview_of(L"a.bin", "MZ\0\1\2\3\4\5\6"s));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"4D 5A 00 01 02 03 04 05  06 "));
+    CHECK(!press(window, 'S'));
+    window.show(preview_of(L"a.psd", "not an image"));  // shows the bytes
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"6E 6F 74"));
+    for (const auto* name : {L"a.qoi", L"a.bin", L"a.svg", L"a.csv", L"a.c"}) {
+        const auto empty = preview_of(name, "");  // a message, not a dump without bytes
+        CHECK(empty.view && empty.view->text().empty());
+        CHECK(!empty.make_source);
+    }
+    window.show(preview_of(L"a.c", "int a;"));
+    CHECK(!press(window, 'S'));
+}
+
+// Opens the menu and presses the letter of a command. A timer closes a menu that stays open.
+void choose_in_menu(PreviewWindow& window, wchar_t letter)
+{
+    const auto timer = ::SetTimer(nullptr, 0, 2000, [](HWND, UINT, UINT_PTR, DWORD) { ::EndMenu(); });
+    ::PostMessageW(window.handle(), WM_CHAR, static_cast<WPARAM>(letter), 0);
+    ::SendMessageW(window.handle(), WM_CONTEXTMENU, 0, MAKELPARAM(-1, -1));
+    ::KillTimer(nullptr, timer);
+    ::EndMenu();
+}
+
+// Draws in the background and fails after a while.
+class FailingView final : public DocumentView {
+public:
+    void attach_device(ID2D1RenderTarget&, const BrushSet&, const Theme&) override {}
+    void detach_device() noexcept override {}
+    double layout(float, float, double y) override { return y; }
+    [[nodiscard]] DocumentSize size() const noexcept override { return {}; }
+    void prepare(const Viewport&) override {}
+    void paint(ID2D1RenderTarget&, const Viewport&, const Highlights&) const override {}
+    [[nodiscard]] bool is_busy() const noexcept override { return true; }
+    Progress poll() override { return ++polls_ < 5 ? Progress::none : Progress::failed; }
+
+private:
+    int polls_ = 0;
+};
+
+// A view that fails gives way to the source.
+void test_late_fonts(HWND parent)
+{
+    const auto graphics = std::make_shared<Graphics>();
+    const auto wait = [](std::chrono::milliseconds time) {
+        MSG message{};
+        for (const auto stop = std::chrono::steady_clock::now() + time; std::chrono::steady_clock::now() < stop;) {
+            while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+                ::DispatchMessageW(&message);
+            }
+            ::Sleep(1);
+        }
+    };
+    int loads = 0;
+    const auto load = [&loads] {
+        ++loads;
+        return preview_of(L"a.txt", "late text");
+    };
+    const auto open = [&] {
+        auto window = std::make_unique<PreviewWindow>(parent, RECT{0, 0, 600, 400}, graphics,
+                                                      make_theme(RGB(255, 255, 255)));
+        window->show_later(load);
+        return window;
+    };
+    const auto is_loaded = [](const PreviewWindow& window) {
+        return ::SendMessageW(window.handle(), PreviewWindow::is_loaded, 0, 0) == 1;
+    };
+    const auto still_open = open();
+    auto window = open();
+    CHECK(!press(*window, VK_DOWN) && !press(*window, 'F', VK_CONTROL) && !press(*window, 'S'));
+    window->set_theme(make_theme(RGB(0, 0, 0)));
+    window->set_bounds(RECT{0, 0, 300, 200});
+    wait(std::chrono::milliseconds{50});
+    CHECK(loads == 0 && !is_loaded(*window));
+    window.reset();  // closed before anything was shown
+    graphics->load_fonts();
+    wait(std::chrono::milliseconds{50});
+    CHECK(loads == 1 && is_loaded(*still_open));
+    window = open();
+    window->show(preview_of(L"b.txt", "other"));  // replaces what was waiting
+    wait(std::chrono::milliseconds{50});
+    CHECK(loads == 1);
+    press(*window, 'A', VK_CONTROL);
+    CHECK(window->selected_text() == L"other");
+}
+
+void test_settings(HWND parent)
+{
+    constexpr wchar_t key[] = L"Software\\PreviewerTest-Settings";
+    const auto open = [&] {
+        return std::make_unique<PreviewWindow>(parent, RECT{0, 0, 600, 400}, Graphics::shared(),
+                                               make_theme(RGB(255, 255, 255)), Settings{key});
+    };
+    CHECK(Settings{}.zoom() == 1.0F && !Settings{}.dark_canvas());
+    auto window = open();
+    window->show(preview_of(L"a.md", "# A"));
+    CHECK(window->zoom() == 1.0F);
+    press(*window, VK_ADD, VK_CONTROL);
+    window = open();
+    window->show(preview_of(L"b.txt", "text"));
+    CHECK(window->zoom() > 1.09F && window->zoom() < 1.11F);
+    // Pictures start as large as the window and do not change the zoom of text.
+    window->show(preview_of(L"a.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>"));
+    CHECK(window->zoom() == 1.0F);
+    press(*window, VK_ADD, VK_CONTROL);
+    CHECK(press(*window, 'B'));
+    CHECK(Settings{key}.dark_canvas());
+    CHECK(press(*window, 'S'));
+    CHECK(window->zoom() > 1.09F && window->zoom() < 1.11F);
+    CHECK(!press(*window, 'B'));
+    press(*window, '0', VK_CONTROL);
+    CHECK(Settings{key}.zoom() == 1.0F);
+    Settings{key}.set_zoom(5000.0F);
+    window->show(preview_of(L"b.txt", "text"));
+    CHECK(window->zoom() == 8.0F);
+    window.reset();
+    CHECK(::RegDeleteTreeW(HKEY_CURRENT_USER, key) == ERROR_SUCCESS);
+}
+
+void test_failing_view(PreviewWindow& window)
+{
+    window.show(Preview{.view = std::make_unique<FailingView>(), .make_source = [] {
+                            return make_text_view(L"source", Language::html, false, Graphics::shared());
+                        }});
+    const auto select_all = [&window] {
+        hold_key(VK_CONTROL, true);
+        window.handle_key(L'A');
+        hold_key(VK_CONTROL, false);
+        return window.selected_text();
+    };
+    CHECK(select_all().empty());
+    const auto start = std::chrono::steady_clock::now();
+    while (select_all().empty() && std::chrono::steady_clock::now() - start < std::chrono::seconds{5}) {
+        MSG message{};
+        while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+            ::DispatchMessageW(&message);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+    CHECK(select_all() == L"source");
+    window.handle_key(L'S');  // there is nothing to go back to
+    CHECK(select_all() == L"source");
+}
+
+void test_context_menu(PreviewWindow& window)
+{
+    window.show(preview_of(L"a.md", "# Title"));
+    choose_in_menu(window, L'C');  // nothing is selected, so the command is disabled
+    choose_in_menu(window, L'A');
+    CHECK(window.selected_text() == L"Title");
+    choose_in_menu(window, L'C');
+    CHECK(clipboard_text() == L"Title");
+    choose_in_menu(window, L'F');
+    CHECK(search_edit(window) != nullptr);
+    choose_in_menu(window, L'S');
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text() == L"# Title");
+
+    MSG key{.hwnd = window.handle(), .message = WM_KEYDOWN, .wParam = VK_APPS};
+    CHECK(window.translate(key));
+    MSG posted{};
+    CHECK(::PeekMessageW(&posted, window.handle(), WM_CONTEXTMENU, WM_CONTEXTMENU, PM_REMOVE) == FALSE);
+    key.message = WM_KEYUP;
+    CHECK(window.translate(key));
+    CHECK(::PeekMessageW(&posted, window.handle(), WM_CONTEXTMENU, WM_CONTEXTMENU, PM_REMOVE) != FALSE);
+}
+
+void report_search_speed(PreviewWindow& window)
+{
+    std::string source;
+    while (source.size() < 10'000'000) {
+        source += "static const std::vector<int> values = compute(42, \"text\"); // note\n";
+    }
+    window.show(preview_of(L"a.cpp", source + "unique_name"));
+    ::RedrawWindow(window.handle(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    press(window, 'F', VK_CONTROL);
+    for (const wchar_t* query : {L"s", L"unique_name"}) {
+        const auto start = std::chrono::steady_clock::now();
+        ::SetWindowTextW(search_edit(window), query);
+        ::RedrawWindow(window.handle(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+        const std::chrono::duration<double, std::milli> time = std::chrono::steady_clock::now() - start;
+        std::printf("Search for \"%ls\" in 10 MB: %.0f ms\n", query, time.count());
+        CHECK(window.selected_text() == query);
+    }
+}
+
+// Runs on a window station of its own: the user's clipboard, focus and screen stay as they are.
+void test_window()
+{
+    const HWINSTA original = ::GetProcessWindowStation();
+    const HWINSTA station = ::CreateWindowStationW(nullptr, 0, GENERIC_ALL, nullptr);
+    CHECK(station != nullptr);
+    if (station == nullptr) {
+        return;
+    }
+    CHECK(::SetProcessWindowStation(station) != FALSE);
+    const HDESK desktop = ::CreateDesktopW(L"tests", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    CHECK(desktop != nullptr);
+    std::thread{[desktop] {
+        CHECK(::SetThreadDesktop(desktop) != FALSE);
+        const HRESULT result = guarded([] {
+            const HWND parent = ::CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, 0, 0, 600, 400, nullptr,
+                                                  nullptr, nullptr, nullptr);
+            CHECK(parent != nullptr);
+            hold_key(VK_SHIFT, false);
+            {
+                PreviewWindow window{parent, RECT{0, 0, 600, 400}, Graphics::shared(), make_theme(RGB(255, 255, 255))};
+                test_selection(window);
+                test_search_box(window);
+                test_source_view(window);
+                test_table_view(window);
+                test_outline_panel(window);
+                test_failing_view(window);
+                test_context_menu(window);
+                report_search_speed(window);
+            }
+            test_settings(parent);
+            test_late_fonts(parent);
+            ::DestroyWindow(parent);
+        });
+        CHECK(SUCCEEDED(result));
+    }}.join();
+    Graphics::release_shared();
+    ::SetProcessWindowStation(original);
+    ::CloseDesktop(desktop);
+    ::CloseWindowStation(station);
+}
+
+}  // namespace
+
+void run_window_tests()
+{
+    test_window();
+}
+
+}  // namespace previewer::tests

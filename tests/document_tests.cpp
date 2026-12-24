@@ -1,0 +1,211 @@
+// Tests of recognition, Markdown, tables, JSON and the hex view.
+
+#include "tests/test.h"
+#include "core/graphics.h"
+#include "formats/format.h"
+#include "views/json_format.h"
+#include "views/markdown_document.h"
+#include "views/table_document.h"
+#include "views/views.h"
+
+#include <chrono>
+#include <string>
+#include <vector>
+
+namespace previewer::tests {
+namespace {
+
+void test_file_types()
+{
+    CHECK(find_file_type(L"C:\\x\\README.MD")->format == &markdown_format);
+    CHECK(find_file_type(L"a.b.tsx")->language == Language::typescript);
+    CHECK(!find_file_type(L"C:\\dir.cpp\\file"));
+    CHECK(!find_file_type(L"file.xyz"));
+    CHECK(language_from_fence(L"C++") == Language::cpp);
+    CHECK(language_from_fence(L"rs") == Language::rust);
+    CHECK(language_from_fence(L"nonsense") == Language::plain);
+    CHECK(language_from_fence(L"") == Language::plain);
+    CHECK(language_from_fence(L"C#") == Language::csharp);
+    CHECK(language_from_fence(L"yml") == Language::yaml);
+    CHECK(language_from_fence(L"svg") == Language::html);
+    CHECK(find_file_type(L"C:\\a\\cmakelists.TXT")->language == Language::cmake);
+    CHECK(find_file_type(L"CMakeLists.txt")->language == Language::cmake);
+    CHECK(find_file_type(L"notes.txt")->language == Language::plain);
+    CHECK(find_file_type(L".editorconfig")->language == Language::ini);
+    CHECK(find_file_type(L"SETUP.EXE")->format == &program_format);
+    CHECK(!find_file_type(L"C:\\makelists.txt.zip"));
+    CHECK(language_from_fence(L"mdown") == Language::markdown);
+    for (const Format* const format : all_formats()) {
+        for (const FileName& file : format->file_names) {
+            CHECK(find_file_type(L"C:\\folder\\x" + std::wstring{file.is_extension() ? file.name : L".txt"}).has_value());
+            CHECK(find_file_type(file.name)->format == format);  // no two formats share a name
+        }
+    }
+    CHECK(find_file_type(L"a.dll")->format == &program_format);
+}
+
+void test_markdown()
+{
+    const auto text = [](const Block& block) { return block.cells.at(0).text; };
+
+    auto document = parse_markdown(L"# Hi *there*\n\nA **b** `c` [d](https://e) &amp; &#x41;");
+    CHECK(document.blocks.size() == 2);
+    CHECK(document.blocks[0].kind == BlockKind::heading && document.blocks[0].level == 1);
+    CHECK(text(document.blocks[0]) == L"Hi there");
+    CHECK(text(document.blocks[1]) == L"A b c d & A");
+    CHECK(document.blocks[1].cells[0].spans.size() == 3);
+    CHECK(document.links.at(0) == L"https://e");
+    CHECK(document.anchors.at(0).name == L"hi-there");
+
+    document = parse_markdown(L"3. a\n4. b\n   - c\n\n- [x] d\n- [ ] e\n-");
+    CHECK(document.blocks.size() == 6);
+    CHECK(document.blocks[0].marker.number == 3);
+    CHECK(document.blocks[1].marker.number == 4);
+    CHECK(document.blocks[2].marker.kind == ListMarker::Kind::bullet);
+    CHECK(document.blocks[2].indent > document.blocks[1].indent);
+    CHECK(document.blocks[3].marker.kind == ListMarker::Kind::checked);
+    CHECK(document.blocks[4].marker.kind == ListMarker::Kind::unchecked);
+    CHECK(document.blocks[5].marker.kind == ListMarker::Kind::bullet);
+
+    document = parse_markdown(L"| a | b |\n|---|--:|\n| 1 | 2 |\n");
+    CHECK(document.tables.size() == 1);
+    CHECK(document.blocks.size() == 2 && document.blocks[0].header && !document.blocks[1].header);
+    CHECK(document.blocks[1].cells.at(1).alignment == Alignment::right);
+
+    document = parse_markdown(L"```cpp\nint a;\n\nreturn;\n```");
+    CHECK(document.blocks.size() == 1);
+    CHECK(text(document.blocks[0]) == L"int a;\n\nreturn;");
+    CHECK(document.blocks[0].tokens.size() == 2);
+
+    std::wstring long_code = L"```\n";
+    for (int i = 0; i < 200; ++i) {
+        long_code += L"x\n";
+    }
+    document = parse_markdown(long_code + L"```");
+    CHECK(document.blocks.size() == 4);
+    CHECK(!document.blocks[0].continues && document.blocks[1].continues);
+
+    document = parse_markdown(L"> [!WARNING]\n> careful\n\n> plain\n> > nested");
+    CHECK(document.blocks.size() == 4);
+    CHECK(text(document.blocks[0]) == L"Warning");
+    CHECK(document.blocks[0].quotes.at(0).color == ThemeColor::warning);
+    CHECK(document.blocks[3].quotes.size() == 2);
+
+    document = parse_markdown(L"a ![alt](x.png) b\n\n![p](data:image/png;base64,AAAA)");
+    CHECK(text(document.blocks.at(0)) == L"a alt b");
+    CHECK(document.blocks.size() == 2 && document.blocks[1].kind == BlockKind::image);
+    CHECK(document.images.at(0) == L"AAAA");
+
+    document = parse_markdown(L"![p](data:image/png;base64,AAAA) after");
+    CHECK(document.blocks.size() == 2 && text(document.blocks[1]) == L"after");
+
+    document = parse_markdown(L"<div>\n<b>bold</b> text\n</div>\n\n<!-- hidden -->\n\nx<br>y");
+    CHECK(text(document.blocks.at(0)) == L"bold text");
+    CHECK(text(document.blocks.at(1)) == L"x\ny");
+
+    CHECK(parse_markdown(L"").blocks.empty());
+    CHECK(parse_markdown(std::wstring(5000, L'>') + L"x").blocks.size() == 1);
+}
+
+void test_markdown_autolinks()
+{
+    const MarkdownDocument document = parse_markdown(L"See https://example.com/a. Or http://localhost:80/b!\n");
+    CHECK(document.links == std::vector<std::wstring>({L"https://example.com/a", L"http://localhost:80/b"}));
+
+    // This took time proportional to the square of the length.
+    std::wstring text = L"http://a.b/";
+    for (int i = 0; i < 1'000'000; ++i) {
+        text += L"a&b;)";
+    }
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(!parse_markdown(text).blocks.empty());
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds{2});
+}
+
+[[nodiscard]] std::vector<std::vector<std::wstring>> cells_of(const TableDocument& table)
+{
+    std::vector<std::vector<std::wstring>> rows;
+    for (std::size_t row = 0; row < table.row_count(); ++row) {
+        rows.emplace_back();
+        for (std::uint32_t i = 0; i < table.cell_count(row); ++i) {
+            rows.back().emplace_back(table.cell(table.rows[row] + i));
+        }
+    }
+    return rows;
+}
+
+void test_tables()
+{
+    using Rows = std::vector<std::vector<std::wstring>>;
+    const auto parse = [](std::wstring_view text, std::optional<wchar_t> separator = std::nullopt) {
+        return cells_of(parse_table(text, separator));
+    };
+    CHECK(parse(L"a,b\n1,2\n") == (Rows{{L"a", L"b"}, {L"1", L"2"}}));
+    CHECK(parse(L"a,b\n\n,\n1") == (Rows{{L"a", L"b"}, {L""}, {L"", L""}, {L"1"}}));
+    CHECK(parse(L"\"a,\"\"b\"\"\",\"x\ny\"\n\"\",z") == (Rows{{L"a,\"b\"", L"x y"}, {L"", L"z"}}));
+    CHECK(parse(L"a;b\n1,5;2,5\n") == (Rows{{L"a", L"b"}, {L"1,5", L"2,5"}}));
+    CHECK(parse(L"sep=|\na,b|c") == (Rows{{L"a,b", L"c"}}));
+    CHECK(parse(L"a,b\tc", L'\t') == (Rows{{L"a,b", L"c"}}));
+    CHECK(parse(L"\"open,b\nc,d") == (Rows{{L"\"open", L"b"}, {L"c", L"d"}}));  // the quotation mark is not closed
+    CHECK(parse(L"").empty());
+    CHECK(parse_table(L"a,b\n1,2\n", {}).text == L"a\tb\n1\t2");
+    CHECK(parse_table(L"a,b\n1,2", {}).has_header);
+    CHECK(!parse_table(L"a,3\n1,2", {}).has_header);
+    CHECK(!parse_table(L"a,b", {}).has_header);
+    for (const wchar_t* number : {L"1", L"-1.5e-3", L"57,789", L"12 %", L".5", L"1 000,50"}) {
+        CHECK(is_number(number));
+    }
+    for (const wchar_t* text : {L"", L"-", L"2024-01-02", L"e5", L"1a", L"10:30"}) {
+        CHECK(!is_number(text));
+    }
+}
+
+void test_json_format()
+{
+    CHECK(format_json(LR"({"a":[1, 2,"x, \"]"],"b":{},"c":{"d":[[1],[]]},"e":[ ], "f" : "012345678901234567890123456"})") ==
+          std::wstring{LR"({
+  "a": [1, 2, "x, \"]"],
+  "b": {},
+  "c": {
+    "d": [
+      [1],
+      []
+    ]
+  },
+  "e": [],
+  "f": "012345678901234567890123456"
+})"});
+    const std::wstring text = L"\"" + std::wstring(100, L'x') + L"\"";
+    CHECK(format_json(text) == text);
+    CHECK(format_json(text + L" 1  2 ,3") == text + L" 1 2,\n3");
+    CHECK(!format_json(L"{\"a\":1}"));
+    CHECK(!format_json(L"{\"a\":" + text + L"\n}"));
+    CHECK(!format_json(L"{\"a\":" + text));
+    CHECK(!format_json(L"{\"a\":" + text + L"]"));
+    CHECK(!format_json(L"{\"a\":" + text + L"/**/}"));
+    CHECK(!format_json(std::wstring(1'000'000, L'[')));  // would need terabytes
+}
+
+void test_hex_dump()
+{
+    CHECK(make_hex_dump({}).empty());
+    const std::wstring dump = make_hex_dump(bytes_of("\x7F" "ELF\0abcdefghijkl\xFF"s));
+    CHECK(dump == L"7F 45 4C 46 00 61 62 63  64 65 66 67 68 69 6A 6B  .ELF.abcdefghijk\n"s
+                  L"6C FF" + std::wstring(45, L' ') + L"l.");
+    CHECK(has(Language::hex_dump, dump, L"00", TokenKind::comment));
+    CHECK(has(Language::hex_dump, dump, L".ELF.abcdefghijk", TokenKind::string));
+}
+
+}  // namespace
+
+void run_document_tests()
+{
+    test_file_types();
+    test_markdown();
+    test_markdown_autolinks();
+    test_tables();
+    test_json_format();
+    test_hex_dump();
+}
+
+}  // namespace previewer::tests
