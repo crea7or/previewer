@@ -1654,6 +1654,30 @@ void test_programs()
     }
 }
 
+void test_recognition()
+{
+    const auto kind_of = [](std::wstring_view name, const std::string& bytes) {
+        return recognize_type(find_file_type(name).value(), std::as_bytes(std::span{bytes})).kind;
+    };
+    const std::string program = program_bytes(true);
+    for (const auto* name : {L"a.dat", L"a.bin", L"a.txt", L"a.md", L"a.csv", L"a.svg", L"a.psd", L"a.exe"}) {
+        CHECK(kind_of(name, program) == DocumentKind::program);
+    }
+    for (const auto* name : {L"a.dat", L"a.cpp", L"a.exe", L"a.tga"}) {
+        CHECK(kind_of(name, "8BPS\0\1"s) == DocumentKind::image);
+        CHECK(kind_of(name, "qoif\0\0"s) == DocumentKind::image);
+        CHECK(kind_of(name, "DDS \x7C\0\0\0"s) == DocumentKind::image);
+        CHECK(kind_of(name, "\0\0\2 pixels TRUEVISION-XFILE.\0"s) == DocumentKind::image);
+    }
+    CHECK(kind_of(L"a.dat", "MZ is how this text starts") == DocumentKind::source);
+    CHECK(kind_of(L"a.txt", "DDS is a format") == DocumentKind::source);
+    CHECK(kind_of(L"a.md", "8BPS and qoif are signatures") == DocumentKind::markdown);
+    CHECK(kind_of(L"a.dat", "MZ\0\1\2\3"s) == DocumentKind::source);  // not a whole header
+    CHECK(kind_of(L"a.dat", "\0\1\2\3"s) == DocumentKind::source);
+    CHECK(kind_of(L"a.dat", "") == DocumentKind::source);
+    CHECK(kind_of(L"a.exe", "plain text") == DocumentKind::program);  // make_preview() shows the bytes
+}
+
 // Damage must neither break the reader nor make it slow.
 void test_damaged_programs()
 {
@@ -1784,6 +1808,7 @@ int main()
     test_search();
     test_window();
     test_programs();
+    test_recognition();
     test_damaged_programs();
     test_random_input();
     report_speed();

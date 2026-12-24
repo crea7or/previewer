@@ -64,6 +64,9 @@ pane and end `prevhost.exe` in Task Manager; for thumbnails, close the folder wi
 | Windows programs: properties, imports and exports | `.exe` `.dll` |
 | Binary, as hexadecimal numbers | `.bin` `.dat`, and any of the above that is not text |
 
+A binary file with one of these extensions that is really a program or a DDS, TGA, PSD or QOI image is shown
+as what it is, so a `.dat` file can show a picture.
+
 `.html` and `.htm` are left to Windows, which shows the rendered page.
 
 ## Keys

@@ -20,6 +20,10 @@ struct MarkdownDocument;
 // Largest input read for a format, in bytes.
 [[nodiscard]] std::size_t size_limit(DocumentKind kind) noexcept;
 
+// The type to show the file as. Differs from `type` if the bytes are not text but have the signature of
+// a program or an image, so that the bytes themselves are shown only if there is nothing better.
+[[nodiscard]] FileType recognize_type(const FileType& type, std::span<const std::byte> bytes);
+
 // `truncated` says the file was longer than size_limit(). There is always a view:
 // content that cannot be shown gives one with an explanation. Of a program `bytes` may be only the
 // beginning, if `program` has what was read from the whole file.

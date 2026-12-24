@@ -3,6 +3,7 @@
 #include "views/views.h"
 
 #include <span>
+#include <string_view>
 
 namespace previewer {
 namespace {
@@ -17,7 +18,34 @@ constexpr std::size_t mebibyte = 1024 * 1024;
     return bytes.size() > 2 * packet && bytes[0] == sync && bytes[packet] == sync && bytes[2 * packet] == sync;
 }
 
+[[nodiscard]] std::optional<DocumentKind> kind_by_signature(std::span<const std::byte> bytes)
+{
+    const std::string_view text{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+    if (text.starts_with("MZ")) {
+        MemorySource source{bytes};
+        return read_program(source) ? std::optional{DocumentKind::program} : std::nullopt;
+    }
+    constexpr std::string_view tga_end{"TRUEVISION-XFILE.\0", 18};
+    if (text.starts_with("DDS ") || text.starts_with("8BPS") || text.starts_with("qoif") || text.ends_with(tga_end)) {
+        return DocumentKind::image;
+    }
+    return std::nullopt;
+}
+
 }  // namespace
+
+FileType recognize_type(const FileType& type, std::span<const std::byte> bytes)
+{
+    const auto kind = kind_by_signature(bytes);
+    if (!kind || *kind == type.kind) {
+        return type;
+    }
+    const bool is_binary_type = type.kind == DocumentKind::image || type.kind == DocumentKind::program;
+    if (!is_binary_type && decode_text(bytes)) {
+        return type;
+    }
+    return FileType{.extension = type.extension, .kind = *kind};
+}
 
 std::size_t size_limit(DocumentKind kind) noexcept
 {

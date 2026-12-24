@@ -62,6 +62,16 @@ void PreviewHandler::show_document()
     // Read now: a call to Explorer lets it call us, and it could close the preview from within a later one.
     std::optional<StreamContent> content;
     static_cast<void>(guarded([&] { content = read_stream(*stream_.Get(), size_limit(type.kind)); }));
+    static_cast<void>(guarded([&] {
+        if (!content) {
+            return;
+        }
+        const std::size_t limit = size_limit(type.kind);
+        type = recognize_type(type, content->bytes);
+        if (content->truncated && size_limit(type.kind) > limit) {
+            content = read_stream(*stream_.Get(), size_limit(type.kind));
+        }
+    }));
     std::optional<ProgramFile> program;
     if (type.kind == DocumentKind::program) {
         static_cast<void>(guarded([&] {
