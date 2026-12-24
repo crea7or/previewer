@@ -54,6 +54,9 @@ public:
         table_.rows.push_back(0);
         while (position_ < source_.size()) {
             read_row();
+            if (table_.columns > TableDocument::max_columns) {
+                return TableDocument{.cells = {1}, .rows = {0}};
+            }
         }
         table_.cells.push_back(static_cast<std::uint32_t>(table_.text.size()) + 1);
         return std::move(table_);
@@ -76,6 +79,9 @@ private:
             const bool more = position_ < source_.size() && source_[position_] == separator_;
             ++position_;
             if (!more) {
+                break;
+            }
+            if (table_.cells.size() - table_.rows.back() > TableDocument::max_columns) {
                 break;
             }
             table_.text += L'\t';

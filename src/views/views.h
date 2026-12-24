@@ -38,7 +38,8 @@ struct MarkdownDocument;
 [[nodiscard]] std::unique_ptr<DocumentView> make_program_view(const ProgramFile& program,
                                                               std::shared_ptr<Graphics> graphics);
 
-// Looks for the separator of the cells itself if none is given. Returns null if there are no cells.
+// Looks for the separator of the cells itself if none is given. Returns null if there are no cells or
+// too many columns.
 [[nodiscard]] std::unique_ptr<DocumentView> make_table_view(std::wstring_view text, std::optional<wchar_t> separator,
                                                             bool truncated, std::shared_ptr<Graphics> graphics);
 

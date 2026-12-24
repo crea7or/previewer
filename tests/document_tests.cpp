@@ -239,6 +239,9 @@ void test_tables()
     CHECK(parse_table(L"a,b\n1,2", {}).has_header);
     CHECK(!parse_table(L"a,3\n1,2", {}).has_header);
     CHECK(!parse_table(L"a,b", {}).has_header);
+    CHECK(parse_table(std::wstring(16'383, L',') + L"\na,b", {}).columns == 16'384);
+    CHECK(parse_table(L"a,b\n" + std::wstring(16'384, L','), {}).row_count() == 0);
+    CHECK(!preview_of(L"a.csv", std::string(1'000'000, ',')).make_source);  // the source itself
     for (const wchar_t* number : {L"1", L"-1.5e-3", L"57,789", L"12 %", L".5", L"1 000,50"}) {
         CHECK(is_number(number));
     }

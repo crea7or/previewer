@@ -17,6 +17,8 @@ struct TableDocument {
     std::uint32_t columns = 0;         // of the widest row
     bool has_header = false;           // the first row names the columns
 
+    static constexpr std::uint32_t max_columns = 16'384;  // as in Excel
+
     [[nodiscard]] std::size_t row_count() const noexcept { return rows.size() - 1; }
     [[nodiscard]] std::uint32_t cell_count(std::size_t row) const noexcept { return rows[row + 1] - rows[row]; }
     [[nodiscard]] std::wstring_view cell(std::size_t index) const noexcept
