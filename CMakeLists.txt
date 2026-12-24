@@ -15,6 +15,14 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_options(/utf-8 /guard:cf)
 add_link_options(/guard:cf /PDBALTPATH:%_PDB% $<$<CONFIG:RelWithDebInfo>:/OPT:REF> $<$<CONFIG:RelWithDebInfo>:/OPT:ICF> $<$<CONFIG:RelWithDebInfo>:/INCREMENTAL:NO>)
 
+# The release build is optimized as a whole when it is linked, and inlines more than the /Ob1 that CMake asks for.
+# No /arch: processors without AVX2 are supported. No /fp:fast: damaged files lead to infinite numbers, which are checked.
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON)
+foreach(language IN ITEMS C CXX)
+    string(REPLACE "/Ob1" "/Ob3" CMAKE_${language}_FLAGS_RELWITHDEBINFO "${CMAKE_${language}_FLAGS_RELWITHDEBINFO}")
+endforeach()
+add_compile_options($<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:C,CXX>>:/Gw>)
+
 # --- third party -----------------------------------------------------------
 add_library(md4c STATIC third_party/md4c/md4c.c third_party/md4c/entity.c)
 target_include_directories(md4c SYSTEM PUBLIC third_party/md4c)
