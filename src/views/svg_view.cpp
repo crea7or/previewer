@@ -1,17 +1,17 @@
 // Renders the visible part of an SVG at device resolution, so zooming stays sharp
-// and the cost depends on the window, not on the zoomed size.
+// and the cost depends on the window, not on the zoomed size. The drawing itself
+// happens in a separate process.
 
 #include "core/error.h"
 #include "core/text_decode.h"
-#include "views/svg_guard.h"
+#include "views/svg_process.h"
 #include "views/views.h"
 
-#include <lunasvg.h>
-
 #include <algorithm>
-#include <array>
+#include <chrono>
 #include <cmath>
-#include <mutex>
+#include <memory>
+#include <optional>
 #include <string>
 
 namespace previewer {
@@ -20,64 +20,15 @@ namespace {
 constexpr float page_margin = 16.0F;
 constexpr float checker_size = 8.0F;
 
-struct FontFiles {
-    const char* family;
-    std::array<const char*, 4> files;  // regular, bold, italic, bold italic
-    bool always;                       // lunasvg falls back to it
-};
-
-constexpr auto font_table = std::to_array<FontFiles>({
-    {"Arial", {"arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"}, true},
-    {"Times New Roman", {"times.ttf", "timesbd.ttf", "timesi.ttf", "timesbi.ttf"}, true},
-    {"Courier New", {"cour.ttf", "courbd.ttf", "couri.ttf", "courbi.ttf"}, true},
-    {"Segoe UI", {"segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf"}, false},
-    {"Verdana", {"verdana.ttf", "verdanab.ttf", "verdanai.ttf", "verdanaz.ttf"}, false},
-    {"Georgia", {"georgia.ttf", "georgiab.ttf", "georgiai.ttf", "georgiaz.ttf"}, false},
-    {"Tahoma", {"tahoma.ttf", "tahomabd.ttf", nullptr, nullptr}, false},
-    {"Trebuchet MS", {"trebuc.ttf", "trebucbd.ttf", "trebucit.ttf", "trebucbi.ttf"}, false},
-    {"Calibri", {"calibri.ttf", "calibrib.ttf", "calibrii.ttf", "calibriz.ttf"}, false},
-    {"Consolas", {"consola.ttf", "consolab.ttf", "consolai.ttf", "consolaz.ttf"}, false},
-    {"Comic Sans MS", {"comic.ttf", "comicbd.ttf", "comici.ttf", "comicz.ttf"}, false},
-    {"Impact", {"impact.ttf", nullptr, nullptr, nullptr}, false},
-});
-
-// lunasvg would scan the whole font folder. Load only what this document can use.
-void load_fonts(std::string_view svg)
-{
-    static std::mutex mutex;
-    static std::array<bool, font_table.size()> loaded{};
-
-    if (svg.find("<text") == std::string_view::npos) {
-        return;
-    }
-    std::array<char, MAX_PATH> windows{};
-    if (::GetWindowsDirectoryA(windows.data(), static_cast<UINT>(windows.size())) == 0) {
-        return;
-    }
-    const std::string folder = std::string{windows.data()} + "\\Fonts\\";
-    const std::scoped_lock lock{mutex};
-    for (std::size_t i = 0; i < font_table.size(); ++i) {
-        const FontFiles& font = font_table[i];
-        if (loaded[i] || (!font.always && svg.find(font.family) == std::string_view::npos)) {
-            continue;
-        }
-        loaded[i] = true;
-        for (std::size_t style = 0; style < font.files.size(); ++style) {
-            if (font.files[style] != nullptr) {
-                const bool bold = (style & 1U) != 0;
-                const bool italic = (style & 2U) != 0;
-                ::lunasvg_add_font_face_from_file(font.family, bold, italic, (folder + font.files[style]).c_str());
-            }
-        }
-    }
-}
+// Most files are ready within this time. Slower ones appear when they are done.
+constexpr std::chrono::milliseconds patience{100};
 
 class SvgView final : public DocumentView {
 public:
-    explicit SvgView(std::unique_ptr<lunasvg::Document> document)
-        : document_{std::move(document)}, image_width_{document_->width()}, image_height_{document_->height()}
-    {
-    }
+    explicit SvgView(std::string_view svg) : process_{svg} { advance(patience); }
+
+    // False if the file cannot be shown.
+    [[nodiscard]] bool usable() const noexcept { return process_.state() != SvgProcess::State::failed; }
 
     void attach_device(ID2D1RenderTarget& target, const BrushSet&, const Theme&) override
     {
@@ -95,11 +46,8 @@ public:
 
     double layout(float width, float height, double y) override
     {
-        const float space_x = std::max(1.0F, width - 2.0F * page_margin);
-        const float space_y = std::max(1.0F, height - 2.0F * page_margin);
-        fit_ = std::min(space_x / image_width_, space_y / image_height_);
         page_ = D2D1::SizeF(width, height);
-        bitmap_.Reset();
+        fit_image();
         return y;
     }
 
@@ -110,33 +58,28 @@ public:
 
     void prepare(const Viewport& viewport) override
     {
-        const bool current = bitmap_ && viewport.x == drawn_.x && viewport.y == drawn_.y &&
-                             viewport.width == drawn_.width && viewport.height == drawn_.height &&
-                             viewport.scale == drawn_.scale;
-        if (current || !target_) {
-            return;
+        const auto stop = std::chrono::steady_clock::now() + patience;
+        const bool was_busy = is_busy();
+        while (target_ && !is_current(viewport) && usable()) {
+            if (process_.state() == SvgProcess::State::idle) {
+                start_drawing(viewport);
+            }
+            const auto left = std::chrono::ceil<std::chrono::milliseconds>(stop - std::chrono::steady_clock::now());
+            // Wait once for a slow drawing, not at every repaint.
+            if (was_busy || left.count() <= 0 || !advance(left)) {
+                break;
+            }
         }
-        const auto width = static_cast<int>(std::lround(viewport.width * viewport.scale));
-        const auto height = static_cast<int>(std::lround(viewport.height * viewport.scale));
-        if (width <= 0 || height <= 0) {
-            return;
-        }
-        lunasvg::Bitmap pixels{width, height};
-        if (pixels.isNull()) {
-            throw HResultError{E_OUTOFMEMORY};
-        }
-        pixels.clear(0);
-        const D2D1_POINT_2F origin = image_origin(viewport);
-        const float scale = fit_ * viewport.scale;
-        document_->render(pixels, lunasvg::Matrix{scale, 0.0F, 0.0F, scale, origin.x * viewport.scale,
-                                                  origin.y * viewport.scale});
+    }
 
-        const auto format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
-        bitmap_.Reset();
-        check(target_->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(width), static_cast<UINT32>(height)),
-                                    pixels.data(), static_cast<UINT32>(pixels.stride()),
-                                    D2D1::BitmapProperties(format), &bitmap_));
-        drawn_ = viewport;
+    [[nodiscard]] bool is_busy() const noexcept override { return process_.state() != SvgProcess::State::idle; }
+
+    Progress poll() override
+    {
+        if (process_.state() == SvgProcess::State::working && advance(std::chrono::milliseconds{0})) {
+            return Progress::changed;
+        }
+        return usable() ? Progress::none : Progress::failed;
     }
 
     void paint(ID2D1RenderTarget& target, const Viewport& viewport, const Highlights&) const override
@@ -145,9 +88,14 @@ public:
             return;
         }
         paint_checkerboard(target, viewport);
+        // The bitmap may still show the previous place: move it to where that part is now.
+        const D2D1_POINT_2F origin = image_origin(viewport);
+        const D2D1_POINT_2F drawn_origin = image_origin(drawn_);
+        const float x = origin.x - drawn_origin.x;
+        const float y = origin.y - drawn_origin.y;
         const D2D1_SIZE_F size = bitmap_->GetSize();
         target.DrawBitmap(bitmap_.Get(),
-                          D2D1::RectF(0.0F, 0.0F, size.width / viewport.scale, size.height / viewport.scale), 1.0F,
+                          D2D1::RectF(x, y, x + size.width / drawn_.scale, y + size.height / drawn_.scale), 1.0F,
                           D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
     }
 
@@ -163,6 +111,60 @@ public:
     }
 
 private:
+    [[nodiscard]] static bool is_same(const Viewport& a, const Viewport& b) noexcept
+    {
+        return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && a.scale == b.scale;
+    }
+    [[nodiscard]] bool is_current(const Viewport& viewport) const noexcept
+    {
+        return bitmap_ && is_same(viewport, drawn_);
+    }
+
+    // Takes over what the process has finished. Returns false if it has not.
+    bool advance(std::chrono::milliseconds timeout)
+    {
+        if (process_.wait(timeout) != SvgProcess::State::idle) {
+            return false;
+        }
+        if (!image_) {
+            image_ = process_.image_size();
+            fit_image();
+        } else if (target_ && !outdated_) {
+            const auto format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
+            const auto size = D2D1::SizeU(static_cast<UINT32>(frame_.width), static_cast<UINT32>(frame_.height));
+            bitmap_.Reset();
+            check(target_->CreateBitmap(size, process_.pixels(), size.width * 4U, D2D1::BitmapProperties(format),
+                                        &bitmap_));
+            drawn_ = requested_;
+        }
+        return true;
+    }
+
+    void start_drawing(const Viewport& viewport)
+    {
+        const D2D1_POINT_2F origin = image_origin(viewport);
+        frame_ = SvgFrame{.width = std::max(1, static_cast<int>(std::lround(viewport.width * viewport.scale))),
+                          .height = std::max(1, static_cast<int>(std::lround(viewport.height * viewport.scale))),
+                          .scale = fit_ * viewport.scale,
+                          .x = origin.x * viewport.scale,
+                          .y = origin.y * viewport.scale};
+        requested_ = viewport;
+        outdated_ = false;
+        process_.render(frame_);
+    }
+
+    // Scales the image to the page. What was drawn for another scale is useless.
+    void fit_image() noexcept
+    {
+        if (image_) {
+            const float space_x = std::max(1.0F, page_.width - 2.0F * page_margin);
+            const float space_y = std::max(1.0F, page_.height - 2.0F * page_margin);
+            fit_ = std::min(space_x / image_->width, space_y / image_->height);
+        }
+        bitmap_.Reset();
+        outdated_ = true;
+    }
+
     void create_brushes()
     {
         if (!target_) {
@@ -181,16 +183,16 @@ private:
             return static_cast<float>(static_cast<double>((page - image) / 2.0F) - scroll);
         };
         // Zoomed out, the page is smaller than the viewport: centre in the viewport instead.
-        return D2D1::Point2F(place(std::max(page_.width, viewport.width), image_width_ * fit_, viewport.x),
-                             place(std::max(page_.height, viewport.height), image_height_ * fit_, viewport.y));
+        return D2D1::Point2F(place(std::max(page_.width, viewport.width), image_->width * fit_, viewport.x),
+                             place(std::max(page_.height, viewport.height), image_->height * fit_, viewport.y));
     }
 
     void paint_checkerboard(ID2D1RenderTarget& target, const Viewport& viewport) const
     {
         const D2D1_POINT_2F origin = image_origin(viewport);
         const D2D1_RECT_F area = D2D1::RectF(std::max(0.0F, origin.x), std::max(0.0F, origin.y),
-                                             std::min(viewport.width, origin.x + image_width_ * fit_),
-                                             std::min(viewport.height, origin.y + image_height_ * fit_));
+                                             std::min(viewport.width, origin.x + image_->width * fit_),
+                                             std::min(viewport.height, origin.y + image_->height * fit_));
         if (area.left >= area.right || area.top >= area.bottom) {
             return;
         }
@@ -208,9 +210,8 @@ private:
         target.PopAxisAlignedClip();
     }
 
-    std::unique_ptr<lunasvg::Document> document_;
-    float image_width_;
-    float image_height_;
+    SvgProcess process_;
+    std::optional<D2D1_SIZE_F> image_;  // once it is loaded
     float fit_ = 1.0F;  // image units to DIPs at zoom 1
     D2D1_SIZE_F page_{};
     bool dark_ = false;  // light in every theme: most artwork is made for white paper
@@ -219,23 +220,23 @@ private:
     ComPtr<ID2D1SolidColorBrush> base_;
     ComPtr<ID2D1SolidColorBrush> square_;
     ComPtr<ID2D1Bitmap> bitmap_;
-    Viewport drawn_;  // what bitmap_ shows
+    Viewport drawn_;      // what bitmap_ shows
+    Viewport requested_;  // what the process is drawing, as frame_
+    SvgFrame frame_;
+    bool outdated_ = false;  // the layout has changed since
 };
 
 }  // namespace
 
 std::unique_ptr<DocumentView> make_svg_view(std::wstring_view text)
 {
-    const std::string svg = to_utf8(text);
-    if (!is_svg_safe_to_render(svg)) {
+    std::unique_ptr<SvgView> view;
+    // Without the worker process there is no picture, but the caller can still show the source.
+    const HRESULT result = guarded([&] { view = std::make_unique<SvgView>(to_utf8(text)); });
+    if (FAILED(result) || !view->usable()) {
         return nullptr;
     }
-    load_fonts(svg);
-    auto document = lunasvg::Document::loadFromData(svg);
-    if (!document || !(document->width() > 0.0F) || !(document->height() > 0.0F)) {
-        return nullptr;
-    }
-    return std::make_unique<SvgView>(std::move(document));
+    return view;
 }
 
 }  // namespace previewer

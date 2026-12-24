@@ -93,6 +93,9 @@ private:
     void update_search_status();
 
     bool toggle_source();
+    void watch_view() noexcept;
+    void poll_views();
+    void replace_with_source();
 
     void ensure_device();
     void drop_device() noexcept;

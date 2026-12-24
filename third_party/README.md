@@ -2,11 +2,11 @@
 
 | Library | Version | License | Used for |
 |---|---|---|---|
-| [md4c](https://github.com/mity/md4c) | 0.6.0 | MIT | Markdown parsing |
+| [md4c](https://github.com/mity/md4c) | master at `f9e5eb2` (after 0.6.0) | MIT | Markdown parsing |
 | [lunasvg](https://github.com/sammycage/lunasvg) | main at `470e78e` (after 3.5.0) | MIT | SVG parsing and rendering |
 | [plutovg](https://github.com/sammycage/plutovg) | main at `557a818` (after 1.3.3) | MIT; contains FreeType raster code (FreeType License) and stb (MIT / public domain) | 2D rasterizer used by lunasvg |
 
-Only the sources needed for the build are kept.
+Only the sources needed for the build are kept. The licence texts are installed to `dist\licenses`.
 
 ## Local changes
 
@@ -19,6 +19,7 @@ plutovg:
 - limit on the number of dashes per path
 - checks for failed allocations of canvas, paint, surface and path
 - memory-safety fixes in the stroker and the outline allocation
+- the stroker no longer steps before the start of its curve stack (FreeType `38272bf8`)
 - stb_image 2.34 instead of 2.30, with the include guard renamed
 
 lunasvg: `graphics.cpp` throws `std::bad_alloc` when a canvas or path cannot be created.
@@ -26,3 +27,6 @@ lunasvg: `graphics.cpp` throws `std::bad_alloc` when a canvas or path cannot be 
 Build settings in `CMakeLists.txt` keep SVGs from opening other files (`LUNASVG_DISABLE_EXTERNAL_RESOURCES`:
 an untrusted SVG could otherwise read local files or connect to a UNC share) and limit `data:` images to
 PNG, JPEG and GIF of at most 8192 pixels a side.
+
+lunasvg and plutovg are linked only into `previewer_svg.exe`, never into the DLL. That process has
+5 seconds per request, 768 MB of memory, and no access to windows or child processes.

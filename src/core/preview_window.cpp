@@ -22,6 +22,7 @@ namespace {
 constexpr wchar_t class_name[] = L"PreviewerDocumentWindow";
 constexpr UINT_PTR layout_timer = 1;
 constexpr UINT_PTR drag_timer = 2;
+constexpr UINT_PTR poll_timer = 3;
 constexpr UINT drag_interval = 30;  // milliseconds
 constexpr auto layout_slice = std::chrono::milliseconds{8};
 constexpr double line_step = 20.0;    // DIPs per scroll line
@@ -107,6 +108,7 @@ void PreviewWindow::show(Preview preview)
     make_source_ = std::move(preview.make_source);
     showing_source_ = false;
     relayout();
+    watch_view();
     ::ShowWindow(window_, SW_SHOWNA);
 }
 
@@ -737,6 +739,44 @@ void PreviewWindow::update_search_status()
 
 // --- source and menu -------------------------------------------------------
 
+void PreviewWindow::watch_view() noexcept
+{
+    if (page_.view && page_.view->is_busy()) {
+        ::SetTimer(window_, poll_timer, USER_TIMER_MINIMUM, nullptr);
+    }
+}
+
+// Lets views that draw in the background go on, also the one that is not shown:
+// this is what enforces their time limit.
+void PreviewWindow::poll_views()
+{
+    if (other_.view && other_.view->poll() == DocumentView::Progress::failed) {
+        other_ = Page{};
+    }
+    if (page_.view) {
+        switch (page_.view->poll()) {
+        case DocumentView::Progress::none: break;
+        case DocumentView::Progress::changed: invalidate(); break;
+        case DocumentView::Progress::failed: replace_with_source(); break;
+        }
+    }
+    const auto busy = [](const Page& page) { return page.view && page.view->is_busy(); };
+    if (!busy(page_) && !busy(other_)) {
+        ::KillTimer(window_, poll_timer);
+    }
+}
+
+void PreviewWindow::replace_with_source()
+{
+    if (!toggle_source()) {
+        page_ = Page{};
+        invalidate();
+    }
+    // Do not go back to the view that failed.
+    other_ = Page{};
+    showing_source_ = false;
+}
+
 bool PreviewWindow::toggle_source()
 {
     if (make_source_) {
@@ -847,6 +887,7 @@ void PreviewWindow::on_paint()
         const Viewport view = viewport();
         if (page_.view) {
             page_.view->prepare(view);
+            watch_view();
         }
         target_->BeginDraw();
         target_->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -907,6 +948,10 @@ LRESULT PreviewWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam
     case WM_TIMER:
         if (wparam == layout_timer) {
             continue_layout();
+            return 0;
+        }
+        if (wparam == poll_timer) {
+            poll_views();
             return 0;
         }
         if (wparam == drag_timer) {

@@ -8,10 +8,9 @@
 #include "highlight/lexer.h"
 #include "shell/registration.h"
 #include "views/markdown_document.h"
-#include "views/svg_guard.h"
+#include "svg/svg_guard.h"
+#include "views/svg_process.h"
 #include "views/views.h"
-
-#include <lunasvg.h>
 
 #include <algorithm>
 #include <crtdbg.h>
@@ -19,6 +18,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <random>
 #include <string>
 #include <thread>
@@ -405,6 +405,21 @@ void test_markdown()
     CHECK(parse_markdown(std::wstring(5000, L'>') + L"x").blocks.size() == 1);
 }
 
+void test_markdown_autolinks()
+{
+    const MarkdownDocument document = parse_markdown(L"See https://example.com/a. Or http://localhost:80/b!\n");
+    CHECK(document.links == std::vector<std::wstring>({L"https://example.com/a", L"http://localhost:80/b"}));
+
+    // This took time proportional to the square of the length.
+    std::wstring text = L"http://a.b/";
+    for (int i = 0; i < 1'000'000; ++i) {
+        text += L"a&b;)";
+    }
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(!parse_markdown(text).blocks.empty());
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds{2});
+}
+
 void test_svg()
 {
     CHECK(make_svg_view(L"<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect/></svg>") != nullptr);
@@ -417,27 +432,74 @@ void test_svg()
     CHECK(make_svg_view(deep) == nullptr);
 }
 
+[[nodiscard]] std::string svg_file(const std::string& content)
+{
+    return "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' width='100' height='100'>" + content +
+           "</svg>";
+}
+
+// Many lines that all cross each other: slow to draw, small to load.
+[[nodiscard]] std::string slow_svg()
+{
+    std::string path = "<path fill='none' stroke='red' d='M0 0";
+    for (int i = 0; i < 200'000; ++i) {
+        path += 'L' + std::to_string(i * 37 % 100) + ' ' + std::to_string(i * 61 % 100);
+    }
+    return svg_file(path + "'/>");
+}
+
+void test_svg_process()
+{
+    using State = SvgProcess::State;
+    using std::chrono::seconds;
+    constexpr SvgFrame frame{.width = 200, .height = 100, .scale = 1.0F, .x = 0.0F, .y = 0.0F};
+    {
+        SvgProcess process{svg_file("<rect width='100' height='100' fill='#ff0000'/>")};
+        CHECK(process.wait(seconds{5}) == State::idle);
+        CHECK(process.image_size() && process.image_size()->width == 100.0F);
+        for (int round = 0; round < 3; ++round) {
+            process.render(frame);
+            CHECK(process.wait(seconds{5}) == State::idle);
+            const auto* pixels = static_cast<const std::uint32_t*>(process.pixels());
+            CHECK(pixels != nullptr && pixels[0] == 0xFFFF0000U && pixels[150] == 0);
+        }
+    }
+    CHECK(SvgProcess{"no svg"}.wait(seconds{5}) == State::failed);
+    {
+        SvgProcess process{slow_svg(), SvgLimits{.time = std::chrono::milliseconds{1000}}};
+        CHECK(process.wait(seconds{5}) == State::idle);
+        process.render(frame);
+        CHECK(process.wait(std::chrono::milliseconds{10}) == State::working);
+        const auto start = std::chrono::steady_clock::now();
+        CHECK(process.wait(seconds{5}) == State::working || process.wait(seconds{5}) == State::failed);
+        CHECK(process.wait(seconds{5}) == State::failed);
+        CHECK(std::chrono::steady_clock::now() - start < seconds{3});
+    }
+    {
+        // Loading needs far more than the process may have.
+        SvgProcess process{svg_file("<text>" + std::string(8 << 20, 'x') + "</text>"),
+                           SvgLimits{.memory = std::size_t{12} << 20U}};
+        CHECK(process.wait(seconds{5}) == State::failed);
+    }
+}
+
 // Small files that hung or crashed older versions of lunasvg and plutovg.
 void test_hostile_svg()
 {
-    const auto renders_quickly = [](const std::string& content) {
-        const auto start = std::chrono::steady_clock::now();
-        const auto document = lunasvg::Document::loadFromData(
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' width='100' height='100'>" + content +
-            "</svg>");
-        lunasvg::Bitmap pixels{640, 480};
-        if (!document || pixels.isNull()) {
+    const auto renders = [](const std::string& content) {
+        SvgProcess process{svg_file(content)};
+        if (process.wait(std::chrono::seconds{5}) != SvgProcess::State::idle) {
             return false;
         }
-        document->render(pixels, lunasvg::Matrix{4.0F, 0.0F, 0.0F, 4.0F, 0.0F, 0.0F});
-        return std::chrono::steady_clock::now() - start < std::chrono::seconds{5};
+        process.render(SvgFrame{.width = 640, .height = 480, .scale = 4.0F, .x = 0.0F, .y = 0.0F});
+        return process.wait(std::chrono::seconds{5}) == SvgProcess::State::idle;
     };
-    CHECK(renders_quickly("<style>rect:first-of-type{fill:red}</style><g/><circle r='5'/><rect width='9' height='9'/>"));
-    CHECK(renders_quickly("<style>rect:last-of-type{fill:red}</style><rect width='9' height='9'/><circle r='5'/><g/>"));
-    CHECK(renders_quickly("<mask id='m'><rect width='6000' height='6000' fill='white'/></mask>"
-                          "<rect width='6000' height='6000' mask='url(#m)'/>"));
-    CHECK(renders_quickly("<path d='M-1000000 50H1000000' stroke='red' stroke-dasharray='0.05'/>"));
-    CHECK(renders_quickly("<path d='M-1e38 -1e38L1e38 50 50 1e38z' fill='red' stroke='blue'/>"));
+    CHECK(renders("<style>rect:first-of-type{fill:red}</style><g/><circle r='5'/><rect width='9' height='9'/>"));
+    CHECK(renders("<style>rect:last-of-type{fill:red}</style><rect width='9' height='9'/><circle r='5'/><g/>"));
+    CHECK(renders("<mask id='m'><rect width='6000' height='6000' fill='white'/></mask>"
+                  "<rect width='6000' height='6000' mask='url(#m)'/>"));
+    CHECK(renders("<path d='M-1000000 50H1000000' stroke='red' stroke-dasharray='0.05'/>"));
+    CHECK(renders("<path d='M-1e38 -1e38L1e38 50 50 1e38z' fill='red' stroke='blue'/>"));
 }
 
 void test_svg_guard()
@@ -710,6 +772,48 @@ void choose_in_menu(PreviewWindow& window, wchar_t letter)
     ::EndMenu();
 }
 
+// Draws in the background and fails after a while.
+class FailingView final : public DocumentView {
+public:
+    void attach_device(ID2D1RenderTarget&, const BrushSet&, const Theme&) override {}
+    void detach_device() noexcept override {}
+    double layout(float, float, double y) override { return y; }
+    [[nodiscard]] DocumentSize size() const noexcept override { return {}; }
+    void prepare(const Viewport&) override {}
+    void paint(ID2D1RenderTarget&, const Viewport&, const Highlights&) const override {}
+    [[nodiscard]] bool is_busy() const noexcept override { return true; }
+    Progress poll() override { return ++polls_ < 5 ? Progress::none : Progress::failed; }
+
+private:
+    int polls_ = 0;
+};
+
+// A view that fails gives way to the source.
+void test_failing_view(PreviewWindow& window)
+{
+    window.show(Preview{.view = std::make_unique<FailingView>(), .make_source = [] {
+                            return make_text_view(L"source", Language::html, false, Graphics::shared());
+                        }});
+    const auto select_all = [&window] {
+        hold_key(VK_CONTROL, true);
+        window.handle_key(L'A');
+        hold_key(VK_CONTROL, false);
+        return window.selected_text();
+    };
+    CHECK(select_all().empty());
+    const auto start = std::chrono::steady_clock::now();
+    while (select_all().empty() && std::chrono::steady_clock::now() - start < std::chrono::seconds{5}) {
+        MSG message{};
+        while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+            ::DispatchMessageW(&message);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+    CHECK(select_all() == L"source");
+    window.handle_key(L'S');  // there is nothing to go back to
+    CHECK(select_all() == L"source");
+}
+
 void test_context_menu(PreviewWindow& window)
 {
     window.show(preview_of(L"a.md", "# Title"));
@@ -776,6 +880,7 @@ void test_window()
                 test_selection(window);
                 test_search_box(window);
                 test_source_view(window);
+                test_failing_view(window);
                 test_context_menu(window);
                 report_search_speed(window);
             }
@@ -863,6 +968,8 @@ int main()
     test_data_languages();
     test_markdown();
     test_svg();
+    test_markdown_autolinks();
+    test_svg_process();
     test_hostile_svg();
     test_svg_guard();
     test_registration();

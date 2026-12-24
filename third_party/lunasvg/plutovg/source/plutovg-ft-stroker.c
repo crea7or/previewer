@@ -1146,7 +1146,7 @@ PVG_FT_Error PVG_FT_Stroker_ConicTo(PVG_FT_Stroker stroker, PVG_FT_Vector* contr
     arc[1] = *control;
     arc[2] = stroker->center;
 
-    while (arc >= bez_stack) {
+    do {
         PVG_FT_Angle angle_in, angle_out;
 
         /* initialize with current direction */
@@ -1281,10 +1281,12 @@ PVG_FT_Error PVG_FT_Stroker_ConicTo(PVG_FT_Stroker stroker, PVG_FT_Vector* contr
             }
         }
 
-        arc -= 2;
-
         stroker->angle_in = angle_out;
-    }
+
+        /* do not step before the array, that is undefined (FreeType 38272bf8) */
+        if (arc == bez_stack) break;
+        arc -= 2;
+    } while (1);
 
     stroker->center = *to;
     stroker->line_length = 0;
@@ -1322,7 +1324,7 @@ PVG_FT_Error PVG_FT_Stroker_CubicTo(PVG_FT_Stroker stroker, PVG_FT_Vector* contr
     arc[2] = *control1;
     arc[3] = stroker->center;
 
-    while (arc >= bez_stack) {
+    do {
         PVG_FT_Angle angle_in, angle_mid, angle_out;
 
         /* initialize with current direction */
@@ -1465,10 +1467,12 @@ PVG_FT_Error PVG_FT_Stroker_CubicTo(PVG_FT_Stroker stroker, PVG_FT_Vector* contr
             }
         }
 
-        arc -= 3;
-
         stroker->angle_in = angle_out;
-    }
+
+        /* do not step before the array, that is undefined (FreeType 38272bf8) */
+        if (arc == bez_stack) break;
+        arc -= 3;
+    } while (1);
 
     stroker->center = *to;
     stroker->line_length = 0;

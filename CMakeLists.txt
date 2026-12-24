@@ -69,14 +69,21 @@ add_library(previewer_core STATIC
     src/views/markdown_document.cpp
     src/views/markdown_view.cpp
     src/views/message_view.cpp
-    src/views/svg_guard.cpp
+    src/views/svg_process.cpp
     src/views/svg_view.cpp
     src/views/text_view.cpp
     src/views/view_factory.cpp)
 target_include_directories(previewer_core PUBLIC src)
 target_link_libraries(previewer_core
     PUBLIC previewer_options
-    PRIVATE md4c lunasvg d2d1 dwrite windowscodecs crypt32 shell32 user32 gdi32 uxtheme ole32 advapi32 comctl32)
+    PRIVATE md4c d2d1 dwrite windowscodecs crypt32 shell32 user32 gdi32 uxtheme ole32 advapi32 comctl32)
+
+# SVG files are parsed and drawn in a process of their own. It must not use user32 or gdi32:
+# it runs without access to the window system.
+add_executable(previewer_svg src/svg/svg_worker.cpp src/svg/svg_guard.cpp)
+target_include_directories(previewer_svg PRIVATE src)
+target_link_libraries(previewer_svg PRIVATE previewer_options lunasvg)
+target_link_options(previewer_svg PRIVATE /STACK:8388608)
 
 add_library(previewer SHARED
     src/shell/dll_main.cpp
@@ -88,12 +95,19 @@ target_link_libraries(previewer PRIVATE previewer_core ole32 advapi32 shell32 us
 
 add_executable(preview_host tools/preview_host.cpp)
 target_link_libraries(preview_host PRIVATE previewer_core ole32 user32 gdi32 shlwapi shell32 windowscodecs psapi advapi32)
-add_dependencies(preview_host previewer)
+add_dependencies(preview_host previewer previewer_svg)
 
 include(CTest)
-add_executable(previewer_tests tests/tests.cpp src/shell/registration.cpp)
-target_link_libraries(previewer_tests PRIVATE previewer_core md4c lunasvg advapi32 shell32 ole32)
+add_executable(previewer_tests tests/tests.cpp src/shell/registration.cpp src/svg/svg_guard.cpp)
+add_dependencies(previewer_tests previewer_svg)
+target_link_libraries(previewer_tests PRIVATE previewer_core md4c advapi32 shell32 ole32)
 add_test(NAME previewer_tests COMMAND previewer_tests)
 
-install(TARGETS previewer RUNTIME DESTINATION .)
+install(TARGETS previewer previewer_svg RUNTIME DESTINATION .)
 install(TARGETS preview_host RUNTIME DESTINATION .)
+
+# The licences ask for their text next to the programs.
+install(FILES third_party/md4c/LICENSE.md DESTINATION licenses RENAME md4c.txt)
+install(FILES third_party/lunasvg/LICENSE DESTINATION licenses RENAME lunasvg.txt)
+install(FILES third_party/lunasvg/plutovg/LICENSE DESTINATION licenses RENAME plutovg.txt)
+install(FILES third_party/lunasvg/plutovg/source/FTL.TXT DESTINATION licenses RENAME freetype.txt)

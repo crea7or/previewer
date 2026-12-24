@@ -100,6 +100,12 @@ public:
     virtual void prepare(const Viewport& viewport) = 0;
     virtual void paint(ID2D1RenderTarget& target, const Viewport& viewport, const Highlights& highlights) const = 0;
 
+    // For views that finish drawing after prepare(). While one is busy, the window calls
+    // poll() from time to time. A view that has failed stays busy.
+    enum class Progress { none, changed, failed };
+    [[nodiscard]] virtual bool is_busy() const noexcept { return false; }
+    virtual Progress poll() { return Progress::none; }
+
     // The text that can be selected, copied and searched, with '\n' between lines. Empty if there is none.
     [[nodiscard]] virtual std::wstring_view text() { return {}; }
 

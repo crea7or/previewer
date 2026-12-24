@@ -34,6 +34,7 @@ constexpr wchar_t usage[] =
     L"  --source           show the source of a Markdown or SVG file\n"
     L"  --find TEXT        search for a text first\n"
     L"  --zoom N           zoom in N steps first (negative: out)\n"
+    L"  --wait MS          wait before the picture is taken (default 250)\n"
     L"  --low-integrity    run with the restricted rights prevhost.exe has\n"
     L"  --stress N         open, resize and close the file N times, then report resource use\n";
 
@@ -46,6 +47,7 @@ struct Options {
     int pages = 0;
     int zoom = 0;
     int stress = 0;
+    int wait = 250;
     bool end = false;
     bool source = false;
     std::wstring find;
@@ -76,6 +78,8 @@ struct Options {
             options.pages = std::stoi(arguments[++i]);
         } else if (argument == L"--zoom" && has_value) {
             options.zoom = std::stoi(arguments[++i]);
+        } else if (argument == L"--wait" && has_value) {
+            options.wait = std::stoi(arguments[++i]);
         } else if (argument == L"--stress" && has_value) {
             options.stress = std::stoi(arguments[++i]);
         } else if (argument == L"--size" && has_value) {
@@ -355,7 +359,7 @@ void run(const Options& options)
             ::WaitMessage();
         }
     } else {
-        pump_for(*handler.Get(), std::chrono::milliseconds{250});
+        pump_for(*handler.Get(), std::chrono::milliseconds{options.wait});
         save_png(frame, options);
     }
     ::SetWindowLongPtrW(frame, GWLP_USERDATA, 0);

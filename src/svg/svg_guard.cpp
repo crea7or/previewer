@@ -1,4 +1,4 @@
-#include "views/svg_guard.h"
+#include "svg/svg_guard.h"
 
 #include <algorithm>
 #include <cstdint>

@@ -64,6 +64,9 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
     dist\preview_host.exe samples\demo.md
     dist\preview_host.exe samples\sample.svg --dark --png out.png
 
+SVG files are drawn by `previewer_svg.exe`, which must stay next to the DLL. A file that crashes it,
+or needs more than 5 seconds or 768 MB, is shown as source.
+
 `preview_host` loads the DLL as Explorer does. `--stress N` checks for leaks.
 
 ## Known limits
@@ -72,6 +75,7 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
   handler the file's content, not its folder, and nothing is downloaded.
 - SVG: the CSS `font:` shorthand, filters and scripts are not supported by lunasvg.
 - `.ts` is also a video format. Video files get a short notice instead of a preview.
+- Very complex SVGs that exceed those limits show their source instead of a picture.
 - Text in an SVG image cannot be selected or searched; press `S` for its source.
 
 Licences: [third_party/README.md](third_party/README.md).
