@@ -45,7 +45,7 @@ pane and end `prevhost.exe` in Task Manager.
 | Python | `.py` `.pyw` `.pyi` |
 | SQL | `.sql` |
 | CSS | `.css` |
-| JSON | `.json` `.jsonc` `.json5` `.geojson` |
+| JSON | `.json` `.jsonc` `.json5` `.geojson` `.jsonl` `.ndjson` |
 | XML | `.xml` `.xsd` `.xsl` `.xslt` `.xaml` `.csproj` `.vcxproj` `.props` `.targets` `.config` `.resx` |
 | YAML, TOML | `.yaml` `.yml` `.toml` |
 | INI | `.ini` `.cfg` `.conf` `.properties` `.editorconfig` |
@@ -68,7 +68,7 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
 | `Ctrl` + `C`, `Ctrl` + `Insert` | Copy |
 | `Ctrl` + `F` | Search; `Enter` or `F3` for the next match, with `Shift` for the previous one |
 | `Esc` | Close the search box, or clear the selection |
-| `S` | Markdown, SVG, tables: switch between the formatted view and the source |
+| `S` | Markdown, SVG, tables, JSON written on one line: switch between the formatted view and the source |
 | `B` | SVG: light or dark background |
 
 ## Known limits

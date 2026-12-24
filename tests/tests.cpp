@@ -7,6 +7,7 @@
 #include "core/text_search.h"
 #include "highlight/lexer.h"
 #include "shell/registration.h"
+#include "views/json_format.h"
 #include "views/markdown_document.h"
 #include "views/table_document.h"
 #include "svg/svg_guard.h"
@@ -625,6 +626,32 @@ void test_tables()
     }
 }
 
+void test_json_format()
+{
+    CHECK(format_json(LR"({"a":[1, 2,"x, \"]"],"b":{},"c":{"d":[[1],[]]},"e":[ ], "f" : "012345678901234567890123456"})") ==
+          std::wstring{LR"({
+  "a": [1, 2, "x, \"]"],
+  "b": {},
+  "c": {
+    "d": [
+      [1],
+      []
+    ]
+  },
+  "e": [],
+  "f": "012345678901234567890123456"
+})"});
+    const std::wstring text = L"\"" + std::wstring(100, L'x') + L"\"";
+    CHECK(format_json(text) == text);
+    CHECK(format_json(text + L" 1  2 ,3") == text + L" 1 2,\n3");
+    CHECK(!format_json(L"{\"a\":1}"));
+    CHECK(!format_json(L"{\"a\":" + text + L"\n}"));
+    CHECK(!format_json(L"{\"a\":" + text));
+    CHECK(!format_json(L"{\"a\":" + text + L"]"));
+    CHECK(!format_json(L"{\"a\":" + text + L"/**/}"));
+    CHECK(!format_json(std::wstring(1'000'000, L'[')));  // would need terabytes
+}
+
 void test_search()
 {
     using Matches = std::vector<std::uint32_t>;
@@ -834,6 +861,12 @@ void test_source_view(PreviewWindow& window)
     CHECK(press(window, 'F', VK_CONTROL));
     CHECK(press(window, 'S'));  // no text to search in: closes the search box
     CHECK(search_edit(window) == nullptr);
+    window.show(preview_of(L"a.json", "[{\"a\":\"" + std::string(100, 'x') + "\"}]"));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"[\r\n  {\r\n    \"a\": \"xx"));
+    CHECK(press(window, 'S'));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"[{\"a\":\"xx"));
     window.show(preview_of(L"a.c", "int a;"));
     CHECK(!press(window, 'S'));
 }
@@ -1051,6 +1084,7 @@ int main()
     test_svg_guard();
     test_registration();
     test_tables();
+    test_json_format();
     test_search();
     test_window();
     test_random_input();

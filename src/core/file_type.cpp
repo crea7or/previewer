@@ -50,6 +50,8 @@ constexpr auto file_types = std::to_array<FileType>({
     {L".jsonc", source, Language::json},
     {L".json5", source, Language::json},
     {L".geojson", source, Language::json},
+    {L".jsonl", source, Language::json},
+    {L".ndjson", source, Language::json},
     {L".xml", source, Language::xml},
     {L".xsd", source, Language::xml},
     {L".xsl", source, Language::xml},

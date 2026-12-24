@@ -1,4 +1,5 @@
 #include "core/text_decode.h"
+#include "views/json_format.h"
 #include "views/views.h"
 
 #include <span>
@@ -53,6 +54,10 @@ Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool tr
     } else if (type.kind == DocumentKind::table) {
         const auto separator = type.extension == L".tsv" ? std::optional{L'\t'} : std::nullopt;
         view = make_table_view(*text, separator, truncated, graphics);
+    } else if (type.language == Language::json && !truncated) {
+        if (auto formatted = format_json(*text)) {
+            view = make_text_view(std::move(*formatted), type.language, false, graphics);
+        }
     }
     if (!view) {
         // Also the fallback for broken or oversized Markdown and SVG.
