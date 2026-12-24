@@ -83,8 +83,17 @@ void ImageScaler::draw(std::span<std::uint32_t> target, int width, int height, f
         ++index;
     }
     const RasterImage& level = levels_[index];
-    const double drawn_width = static_cast<double>(this->width()) * static_cast<double>(scale);
-    const double drawn_height = static_cast<double>(this->height()) * static_cast<double>(scale);
+    double drawn_width = static_cast<double>(this->width()) * static_cast<double>(scale);
+    double drawn_height = static_cast<double>(this->height()) * static_cast<double>(scale);
+    // Something thinner than a pixel would fall between two: give it the one it is in.
+    const auto widen = [](float& start, double& length) {
+        if (length < 1.0) {
+            start = static_cast<float>(std::floor(static_cast<double>(start) + length / 2.0));
+            length = 1.0;
+        }
+    };
+    widen(x, drawn_width);
+    widen(y, drawn_height);
     const auto first_pixel = [](float start, int limit) {
         return static_cast<int>(std::clamp(std::floor(static_cast<double>(start) + 0.5), 0.0, static_cast<double>(limit)));
     };

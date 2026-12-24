@@ -2,6 +2,7 @@
 
 #include "core/error.h"
 #include "core/stream_source.h"
+#include "core/text_decode.h"
 #include "formats/format.h"
 #include "views/thumbnail.h"
 
@@ -17,10 +18,11 @@ constexpr std::size_t max_image_bytes = std::size_t{64} << 20U;  // several file
     if (named && named->format->thumbnail) {
         return *named->format;
     }
-    // Without a name: images never begin with the "<" or the byte order mark of an SVG file.
-    const auto start = read_start(file, 1).bytes;
-    const bool is_svg = !start.empty() && (start.front() == std::byte{'<'} || start.front() >= std::byte{0xEF});
-    return is_svg ? svg_format : image_format;
+    // Without a name: an SVG file is text that begins with a tag. The header of an image is not text.
+    const FileContent start = read_start(file, 4096);
+    const auto text = decode_text(start.bytes, start.truncated);
+    const std::size_t first = text ? text->find_first_not_of(L" \t\r\n") : std::wstring::npos;
+    return first != std::wstring::npos && (*text)[first] == L'<' ? svg_format : image_format;
 }
 
 }  // namespace
