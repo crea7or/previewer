@@ -12,6 +12,17 @@ namespace {
 
 constexpr std::size_t max_image_bytes = std::size_t{64} << 20U;  // several files are read at once
 
+[[nodiscard]] const Format& picture_format(const std::optional<FileType>& named, ByteSource& file)
+{
+    if (named && named->format->thumbnail) {
+        return *named->format;
+    }
+    // Without a name: images never begin with the "<" or the byte order mark of an SVG file.
+    const auto start = read_start(file, 1).bytes;
+    const bool is_svg = !start.empty() && (start.front() == std::byte{'<'} || start.front() >= std::byte{0xEF});
+    return is_svg ? svg_format : image_format;
+}
+
 }  // namespace
 
 IFACEMETHODIMP ThumbnailProvider::Initialize(IStream* stream, DWORD) noexcept
@@ -38,19 +49,12 @@ IFACEMETHODIMP ThumbnailProvider::GetThumbnail(UINT side, HBITMAP* bitmap, WTS_A
     }
     return guarded([&] {
         StreamSource source{*stream_.Get()};
-        const auto content = read_start(source, std::min(image_format.max_bytes, max_image_bytes));
+        const Format& format = picture_format(find_file_type(stream_name(*stream_.Get())), source);
+        const auto content = read_start(source, std::min(format.max_bytes, max_image_bytes));
         if (content.truncated) {
             throw HResultError{HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE)};
         }
-        const auto type = find_file_type(stream_name(*stream_.Get()));
-        // Without a name: images never begin with the "<" or the byte order mark of an SVG file.
-        const bool looks_like_svg = !content.bytes.empty() && (content.bytes.front() == std::byte{'<'} ||
-                                                               content.bytes.front() >= std::byte{0xEF});
-        const bool is_svg = type ? type->format == &svg_format : looks_like_svg;
-        if (is_svg && content.bytes.size() > svg_format.max_bytes) {
-            throw HResultError{HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE)};
-        }
-        *bitmap = make_thumbnail(content.bytes, is_svg ? PictureKind::svg : PictureKind::image, side).release();
+        *bitmap = make_thumbnail(content.bytes, format.thumbnail.value(), side).release();
         *alpha = WTSAT_ARGB;
     });
 }
