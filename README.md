@@ -17,6 +17,7 @@ Select a file, press `Alt+P`, and read it without opening anything.
   limits.
 - **Helps with reading code.** Outline, matching brackets when you click next to one, and CSS colours shown
   as colours.
+- **Thumbnails** of SVG files and of the images below in folder windows.
 - **Remembers.** The zoom of text and the background of pictures stay for the next file.
 - **Light, dark and contrast themes**, following the Windows settings.
 

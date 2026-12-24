@@ -9,13 +9,17 @@
 #include "highlight/lexer.h"
 #include "highlight/outline.h"
 #include "shell/registration.h"
+#include "shell/thumbnail_provider.h"
 #include "views/json_format.h"
 #include "views/markdown_document.h"
 #include "views/table_document.h"
 #include "worker/image_scaler.h"
 #include "worker/svg_guard.h"
 #include "views/picture_process.h"
+#include "views/thumbnail.h"
 #include "views/views.h"
+
+#include <shlwapi.h>
 
 #include <algorithm>
 #include <crtdbg.h>
@@ -613,6 +617,57 @@ void test_images()
     CHECK(broken.wait(std::chrono::seconds{5}) == PictureProcess::State::failed);
 }
 
+void test_thumbnails()
+{
+    const auto open = [](const std::string& content) {
+        auto provider = Microsoft::WRL::Make<ThumbnailProvider>();
+        ComPtr<IStream> stream;
+        stream.Attach(::SHCreateMemStream(reinterpret_cast<const BYTE*>(content.data()), static_cast<UINT>(content.size())));
+        CHECK(provider->Initialize(stream.Get(), STGM_READ) == S_OK);
+        return provider;
+    };
+    struct Result {
+        HRESULT status = S_OK;
+        LONG width = 0;
+        LONG height = 0;
+        Pixels pixels;
+    };
+    const auto draw = [&open](const std::string& content, UINT side) {
+        HBITMAP handle = nullptr;
+        WTS_ALPHATYPE alpha = WTSAT_UNKNOWN;
+        Result result{.status = open(content)->GetThumbnail(side, &handle, &alpha)};
+        const UniqueBitmap bitmap{handle};
+        CHECK(SUCCEEDED(result.status) == (handle != nullptr));
+        DIBSECTION section{};
+        if (handle != nullptr && ::GetObjectW(handle, sizeof(section), &section) == sizeof(section)) {
+            CHECK(alpha == WTSAT_ARGB);
+            result.width = section.dsBm.bmWidth;
+            result.height = section.dsBm.bmHeight;
+            const auto* bits = static_cast<const std::uint32_t*>(section.dsBm.bmBits);
+            result.pixels.assign(bits, bits + result.width * result.height);
+        }
+        return result;
+    };
+    // A stream without a name: the content tells what it is.
+    const Result svg = draw("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='5'><rect width='5' height='5' fill='red'/></svg>", 64);
+    CHECK(svg.width == 64 && svg.height == 32);
+    CHECK(!svg.pixels.empty() && svg.pixels.front() == 0xFFFF0000 && svg.pixels.back() == 0);
+
+    const std::string blue = "\0\0\2\0\0\0\0\0\0\0\0\0"s;
+    const Result tiny = draw(blue + "\2\0\1\0\x18\0"s + "\xFF\0\0\xFF\0\0"s, 64);
+    CHECK(tiny.width == 2 && tiny.height == 1);  // not enlarged
+    CHECK(tiny.pixels == (Pixels{0xFF0000FF, 0xFF0000FF}));
+    const Result wide = draw(blue + "\xE8\3\1\0\x18\0"s + std::string(3000, '\x40'), 100);
+    CHECK(wide.width == 100 && wide.height == 1);
+
+    CHECK(FAILED(draw("no image at all", 64).status));
+    CHECK(FAILED(draw("", 64).status));
+    CHECK(FAILED(draw("<html></html>", 64).status));
+    const auto provider = open("x");
+    CHECK(provider->GetThumbnail(64, nullptr, nullptr) == E_POINTER);
+    CHECK(FAILED(provider->Initialize(nullptr, STGM_READ)));
+}
+
 void test_registration()
 {
     const std::wstring scratch = L"Software\\PreviewerTest" + std::to_wstring(::GetCurrentProcessId());
@@ -648,6 +703,12 @@ void test_registration()
     ::RegSetKeyValueW(root, category(L".html").c_str(), nullptr, REG_SZ, ours.c_str(),
                       static_cast<DWORD>((ours.size() + 1) * sizeof(wchar_t)));
 
+    const auto thumbnail = [](const std::wstring& extension) {
+        return L"Software\\Classes\\" + extension + L"\\ShellEx\\{E357FCCD-A995-4576-B01F-234630154E96}";
+    };
+    ::RegSetKeyValueW(root, thumbnail(L".psd").c_str(), nullptr, REG_SZ, other.c_str(),
+                      static_cast<DWORD>((other.size() + 1) * sizeof(wchar_t)));
+
     CHECK(::RegOverridePredefKey(HKEY_CURRENT_USER, root) == ERROR_SUCCESS);
     register_handlers(L"C:\\x\\previewer.dll");
     register_handlers(L"C:\\x\\previewer.dll");  // twice: must not take itself for a previous handler
@@ -659,10 +720,18 @@ void test_registration()
     CHECK(read(category(L"batfile")) == read(category(L".rs")));
     CHECK(read(category(L"cmdfile")) == read(category(L".rs")));
     CHECK(read(L"Software\\Classes\\CLSID\\" + markdown + L"\\InprocServer32") == L"C:\\x\\previewer.dll");
+    const std::wstring thumbnails = read(thumbnail(L".svg"));
+    CHECK(thumbnails == L"{55DE9D06-312F-4E36-A36E-3E960DE3F7C3}");
+    CHECK(read(thumbnail(L".psd")) == thumbnails);
+    CHECK(!exists(thumbnail(L".md")));
+    CHECK(read(L"Software\\Classes\\CLSID\\" + thumbnails + L"\\InprocServer32") == L"C:\\x\\previewer.dll");
     unregister_handlers();
     ::RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
 
     CHECK(read(category(L".md")) == other);
+    CHECK(read(thumbnail(L".psd")) == other);
+    CHECK(!exists(L"Software\\Classes\\.svg"));
+    CHECK(!exists(L"Software\\Classes\\CLSID\\" + thumbnails));
     CHECK(!exists(L"Software\\Classes\\.rs"));
     CHECK(!exists(L"Software\\Classes\\batfile"));
     CHECK(!exists(L"Software\\Classes\\CLSID\\" + markdown));
@@ -1510,6 +1579,7 @@ int main()
     test_hostile_svg();
     test_svg_guard();
     test_images();
+    test_thumbnails();
     test_registration();
     test_tables();
     test_json_format();

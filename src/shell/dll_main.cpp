@@ -7,6 +7,7 @@
 #include "shell/module_lifetime.h"
 #include "shell/preview_handler.h"
 #include "shell/registration.h"
+#include "shell/thumbnail_provider.h"
 
 #include <wrl/implements.h>
 
@@ -18,11 +19,31 @@ EXTERN_C IMAGE_DOS_HEADER __ImageBase;
 namespace previewer {
 namespace {
 
-class HandlerFactory final
+using Creator = HRESULT (*)(const HandlerClass* handler_class, REFIID id, void** object) noexcept;
+
+HRESULT create_handler(const HandlerClass* handler_class, REFIID id, void** object) noexcept
+{
+    if (handler_class->fallback.kind != DocumentKind::svg) {
+        Graphics::preload_fonts();  // while the host prepares the file
+    }
+    const auto handler = Microsoft::WRL::Make<PreviewHandler>(*handler_class);
+    return handler ? handler.CopyTo(id, object) : E_OUTOFMEMORY;
+}
+
+HRESULT create_thumbnail_provider(const HandlerClass*, REFIID id, void** object) noexcept
+{
+    const auto provider = Microsoft::WRL::Make<ThumbnailProvider>();
+    return provider ? provider.CopyTo(id, object) : E_OUTOFMEMORY;
+}
+
+class Factory final
     : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
                                           IClassFactory> {
 public:
-    explicit HandlerFactory(const HandlerClass& handler_class) noexcept : class_{&handler_class} {}
+    explicit Factory(Creator create, const HandlerClass* handler_class = nullptr) noexcept
+        : create_{create}, class_{handler_class}
+    {
+    }
 
     IFACEMETHODIMP CreateInstance(IUnknown* outer, REFIID id, void** object) noexcept override
     {
@@ -33,11 +54,7 @@ public:
         if (outer != nullptr) {
             return CLASS_E_NOAGGREGATION;
         }
-        if (class_->fallback.kind != DocumentKind::svg) {
-            Graphics::preload_fonts();  // while the host prepares the file
-        }
-        const auto handler = Microsoft::WRL::Make<PreviewHandler>(*class_);
-        return handler ? handler.CopyTo(id, object) : E_OUTOFMEMORY;
+        return create_(class_, id, object);
     }
 
     IFACEMETHODIMP LockServer(BOOL lock) noexcept override
@@ -48,6 +65,7 @@ public:
 
 private:
     ModuleReference module_;
+    Creator create_;
     const HandlerClass* class_;
 };
 
@@ -90,10 +108,12 @@ STDAPI DllGetClassObject(REFCLSID class_id, REFIID interface_id, void** object)
     *object = nullptr;
     const auto found = std::ranges::find_if(
         handler_classes, [&](const HandlerClass& handler) { return ::IsEqualCLSID(handler.id, class_id) != FALSE; });
-    if (found == handler_classes.end()) {
+    const bool is_thumbnail = ::IsEqualCLSID(class_id, thumbnail_class) != FALSE;
+    if (found == handler_classes.end() && !is_thumbnail) {
         return CLASS_E_CLASSNOTAVAILABLE;
     }
-    const auto factory = Microsoft::WRL::Make<HandlerFactory>(*found);
+    const auto factory = is_thumbnail ? Microsoft::WRL::Make<Factory>(&create_thumbnail_provider)
+                                      : Microsoft::WRL::Make<Factory>(&create_handler, &*found);
     return factory ? factory.CopyTo(interface_id, object) : E_OUTOFMEMORY;
 }
 

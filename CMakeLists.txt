@@ -80,6 +80,7 @@ add_library(previewer_core STATIC
     src/views/table_document.cpp
     src/views/table_view.cpp
     src/views/text_view.cpp
+    src/views/thumbnail.cpp
     src/views/view_factory.cpp)
 target_include_directories(previewer_core PUBLIC src)
 target_link_libraries(previewer_core
@@ -102,6 +103,7 @@ add_library(previewer SHARED
     src/shell/dll_main.cpp
     src/shell/preview_handler.cpp
     src/shell/registration.cpp
+    src/shell/thumbnail_provider.cpp
     src/shell/previewer.def
     src/shell/previewer.rc)
 target_link_libraries(previewer PRIVATE previewer_core ole32 advapi32 shell32 user32)
@@ -111,11 +113,11 @@ target_link_libraries(preview_host PRIVATE previewer_core ole32 user32 gdi32 shl
 add_dependencies(preview_host previewer previewer_svg)
 
 include(CTest)
-add_executable(previewer_tests tests/tests.cpp src/shell/registration.cpp
+add_executable(previewer_tests tests/tests.cpp src/shell/registration.cpp src/shell/thumbnail_provider.cpp
     src/worker/image_decoder.cpp src/worker/image_scaler.cpp src/worker/svg_guard.cpp)
 target_include_directories(previewer_tests SYSTEM PRIVATE third_party/bcdec)
 add_dependencies(previewer_tests previewer_svg)
-target_link_libraries(previewer_tests PRIVATE previewer_core md4c advapi32 shell32 ole32)
+target_link_libraries(previewer_tests PRIVATE previewer_core md4c advapi32 shell32 shlwapi ole32 gdi32)
 add_test(NAME previewer_tests COMMAND previewer_tests)
 
 install(TARGETS previewer previewer_svg RUNTIME DESTINATION .)

@@ -31,6 +31,16 @@ inline constexpr std::array<HandlerClass, 3> handler_classes{{
      {L"", DocumentKind::svg, Language::html}},
 }};
 
+// Gives thumbnails of SVG files and images.
+inline constexpr CLSID thumbnail_class{0x55DE9D06, 0x312F, 0x4E36, {0xA3, 0x6E, 0x3E, 0x96, 0x0D, 0xE3, 0xF7, 0xC3}};
+inline constexpr wchar_t thumbnail_class_text[] = L"{55DE9D06-312F-4E36-A36E-3E960DE3F7C3}";
+inline constexpr wchar_t thumbnail_class_name[] = L"Previewer: thumbnails";
+
+[[nodiscard]] constexpr bool has_thumbnail(DocumentKind kind) noexcept
+{
+    return kind == DocumentKind::svg || kind == DocumentKind::image;
+}
+
 [[nodiscard]] constexpr const HandlerClass& class_for(DocumentKind kind) noexcept
 {
     for (const HandlerClass& handler : handler_classes) {

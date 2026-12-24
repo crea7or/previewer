@@ -6,11 +6,13 @@
 #include "core/preview_window.h"
 #include "core/settings.h"
 #include "shell/class_ids.h"
+#include "views/thumbnail.h"
 
 #include <psapi.h>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <shobjidl.h>
+#include <thumbcache.h>
 
 #include <algorithm>
 #include <chrono>
@@ -38,6 +40,7 @@ constexpr wchar_t usage[] =
     L"  --find TEXT        search for a text first\n"
     L"  --zoom N           zoom in N steps first (negative: out)\n"
     L"  --wait MS          wait before the picture is taken (default 250)\n"
+    L"  --thumbnail N      save the thumbnail for a square of N pixels as the picture\n"
     L"  --low-integrity    run with the restricted rights prevhost.exe has\n"
     L"  --stress N         open, resize and close the file N times, then report resource use\n";
 
@@ -51,6 +54,7 @@ struct Options {
     int zoom = 0;
     int stress = 0;
     int wait = 250;
+    int thumbnail = 0;
     bool end = false;
     bool source = false;
     bool outline = false;
@@ -86,6 +90,8 @@ struct Options {
             options.zoom = std::stoi(arguments[++i]);
         } else if (argument == L"--wait" && has_value) {
             options.wait = std::stoi(arguments[++i]);
+        } else if (argument == L"--thumbnail" && has_value) {
+            options.thumbnail = std::stoi(arguments[++i]);
         } else if (argument == L"--stress" && has_value) {
             options.stress = std::stoi(arguments[++i]);
         } else if (argument == L"--size" && has_value) {
@@ -98,15 +104,12 @@ struct Options {
             return std::nullopt;
         }
     }
-    return options.file.empty() ? std::nullopt : std::optional{options};
+    const bool is_complete = !options.file.empty() && (options.thumbnail == 0 || !options.png.empty());
+    return is_complete ? std::optional{options} : std::nullopt;
 }
 
-[[nodiscard]] ComPtr<IPreviewHandler> create_handler(const std::filesystem::path& file)
+[[nodiscard]] ComPtr<IClassFactory> load_factory(REFCLSID id)
 {
-    const auto type = find_file_type(file.native());
-    if (!type) {
-        throw HResultError{HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION)};
-    }
     std::wstring self(32768, L'\0');
     self.resize(::GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
     const auto dll = std::filesystem::path{self}.replace_filename(L"previewer.dll");
@@ -120,9 +123,28 @@ struct Options {
         throw_last_error();
     }
     ComPtr<IClassFactory> factory;
-    check(get_class_object(class_for(type->kind).id, IID_PPV_ARGS(&factory)));
+    check(get_class_object(id, IID_PPV_ARGS(&factory)));
+    return factory;
+}
+
+void open_file(IUnknown& handler, const std::filesystem::path& file)
+{
+    ComPtr<IInitializeWithStream> initialize;
+    check(handler.QueryInterface(IID_PPV_ARGS(&initialize)));
+    ComPtr<IStream> stream;
+    check(::SHCreateStreamOnFileEx(file.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, nullptr, &stream));
+    check(initialize->Initialize(stream.Get(), STGM_READ));
+}
+
+[[nodiscard]] ComPtr<IPreviewHandler> create_handler(const std::filesystem::path& file)
+{
+    const auto type = find_file_type(file.native());
+    if (!type) {
+        throw HResultError{HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION)};
+    }
     ComPtr<IPreviewHandler> handler;
-    check(factory->CreateInstance(nullptr, IID_PPV_ARGS(&handler)));
+    check(load_factory(class_for(type->kind).id)->CreateInstance(nullptr, IID_PPV_ARGS(&handler)));
+    open_file(*handler.Get(), file);
     return handler;
 }
 
@@ -206,7 +228,45 @@ void wait_for_document(IPreviewHandler& handler, HWND preview)
     }
 }
 
-void save_png(HWND window, const Options& options)
+void save_png(HBITMAP bitmap, WICBitmapAlphaChannelOption alpha, const std::filesystem::path& path)
+{
+    ComPtr<IWICImagingFactory> factory;
+    check(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)));
+    ComPtr<IWICBitmap> source;
+    check(factory->CreateBitmapFromHBITMAP(bitmap, nullptr, alpha, &source));
+    WICPixelFormatGUID format = alpha == WICBitmapIgnoreAlpha ? GUID_WICPixelFormat24bppBGR : GUID_WICPixelFormat32bppBGRA;
+    ComPtr<IWICBitmapSource> converted;
+    check(::WICConvertBitmapSource(format, source.Get(), &converted));
+    ComPtr<IWICStream> stream;
+    check(factory->CreateStream(&stream));
+    check(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE));
+    ComPtr<IWICBitmapEncoder> encoder;
+    check(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder));
+    check(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
+    ComPtr<IWICBitmapFrameEncode> frame;
+    check(encoder->CreateNewFrame(&frame, nullptr));
+    check(frame->Initialize(nullptr));
+    check(frame->SetPixelFormat(&format));
+    check(frame->WriteSource(converted.Get(), nullptr));
+    check(frame->Commit());
+    check(encoder->Commit());
+}
+
+void save_thumbnail(const Options& options)
+{
+    const auto start = Clock::now();
+    ComPtr<IThumbnailProvider> provider;
+    check(load_factory(thumbnail_class)->CreateInstance(nullptr, IID_PPV_ARGS(&provider)));
+    open_file(*provider.Get(), options.file);
+    HBITMAP handle = nullptr;
+    WTS_ALPHATYPE alpha = WTSAT_UNKNOWN;
+    check(provider->GetThumbnail(static_cast<UINT>(options.thumbnail), &handle, &alpha));
+    const UniqueBitmap bitmap{handle};
+    ::wprintf(L"thumbnail %.1f ms\n", std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+    save_png(bitmap.get(), WICBitmapUsePremultipliedAlpha, options.png);
+}
+
+void save_window(HWND window, const Options& options)
 {
     const HDC screen = ::GetDC(nullptr);
     const HDC memory = ::CreateCompatibleDC(screen);
@@ -215,24 +275,7 @@ void save_png(HWND window, const Options& options)
     ::PrintWindow(window, memory, PW_RENDERFULLCONTENT);
     ::SelectObject(memory, previous);
 
-    const HRESULT result = guarded([&] {
-        ComPtr<IWICImagingFactory> factory;
-        check(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)));
-        ComPtr<IWICBitmap> source;
-        check(factory->CreateBitmapFromHBITMAP(bitmap, nullptr, WICBitmapIgnoreAlpha, &source));
-        ComPtr<IWICStream> stream;
-        check(factory->CreateStream(&stream));
-        check(stream->InitializeFromFilename(options.png.c_str(), GENERIC_WRITE));
-        ComPtr<IWICBitmapEncoder> encoder;
-        check(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder));
-        check(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
-        ComPtr<IWICBitmapFrameEncode> frame;
-        check(encoder->CreateNewFrame(&frame, nullptr));
-        check(frame->Initialize(nullptr));
-        check(frame->WriteSource(source.Get(), nullptr));
-        check(frame->Commit());
-        check(encoder->Commit());
-    });
+    const HRESULT result = guarded([&] { save_png(bitmap, WICBitmapIgnoreAlpha, options.png); });
     ::DeleteObject(bitmap);
     ::DeleteDC(memory);
     ::ReleaseDC(nullptr, screen);
@@ -271,12 +314,6 @@ void run_stress(const Options& options)
             before = resource_use();
         }
         const auto handler = create_handler(options.file);
-        ComPtr<IInitializeWithStream> initialize;
-        check(handler.As(&initialize));
-        ComPtr<IStream> stream;
-        check(::SHCreateStreamOnFileEx(options.file.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, nullptr,
-                                       &stream));
-        check(initialize->Initialize(stream.Get(), STGM_READ));
         const HWND frame = create_frame(options);
         RECT bounds{0, 0, 600, 500};
         check(handler->SetWindow(frame, &bounds));
@@ -321,13 +358,6 @@ void run_stress(const Options& options)
 void run(const Options& options)
 {
     const auto handler = create_handler(options.file);
-
-    ComPtr<IInitializeWithStream> initialize;
-    check(handler.As(&initialize));
-    ComPtr<IStream> stream;
-    check(::SHCreateStreamOnFileEx(options.file.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, nullptr,
-                                   &stream));
-    check(initialize->Initialize(stream.Get(), STGM_READ));
 
     ComPtr<IPreviewHandlerVisuals> visuals;
     if (options.background && SUCCEEDED(handler.As(&visuals))) {
@@ -386,7 +416,7 @@ void run(const Options& options)
         }
     } else {
         pump_for(*handler.Get(), std::chrono::milliseconds{options.wait});
-        save_png(frame, options);
+        save_window(frame, options);
     }
     ::SetWindowLongPtrW(frame, GWLP_USERDATA, 0);
     check(handler->Unload());
@@ -432,7 +462,7 @@ int wmain(int count, wchar_t** values)
     if (FAILED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
         return 1;
     }
-    const HRESULT result = guarded([&] { options->stress > 0 ? run_stress(*options) : run(*options); });
+    const HRESULT result = guarded([&] { options->thumbnail > 0 ? save_thumbnail(*options) : options->stress > 0 ? run_stress(*options) : run(*options); });
     ::CoUninitialize();
     if (FAILED(result)) {
         ::fwprintf(stderr, L"Failed: 0x%08X\n", static_cast<unsigned>(result));
