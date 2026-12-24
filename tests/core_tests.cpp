@@ -61,7 +61,20 @@ void test_streams()
         CHECK(file.read(600'000, end) == 3 && end[0] == std::byte{'e'});
         CHECK(file.read(700'000, end) == 0);
         CHECK(file.read(0, end) == 8 && end[7] == std::byte{'x'});
+        CHECK(file.size() == (can_seek ? std::optional<std::uint64_t>{5} : std::nullopt));
     }
+    // Only what somebody asks for is read from the stream, and nothing once the preview is closed.
+    const auto stream = Microsoft::WRL::Make<DifficultStream>(content, false);
+    bool closed = false;
+    StreamSource file{*stream.Get(), [&closed] { return closed; }};
+    CHECK(stream->bytes_read() == 0);
+    std::array<std::byte, 8> part{};
+    CHECK(file.read(0, part) == 8 && stream->bytes_read() == 8);
+    CHECK(file.read(2000, part) == 8 && stream->bytes_read() == 2008);
+    CHECK(read_start(file, 5000).truncated && stream->bytes_read() == 5001);
+    stream->on_call(10, [&closed] { closed = true; });
+    CHECK(guarded([&file] { static_cast<void>(read_start(file, 1'000'000)); }) == E_ABORT);
+    CHECK(stream->bytes_read() == 5001 + 10 * 1000);
 }
 
 void test_search()

@@ -66,7 +66,7 @@ void PreviewHandler::show_document()
     // Read now, so that nothing below calls Explorer: from there on the preview cannot be closed.
     std::optional<OpenedFile> file;
     static_cast<void>(guarded([&] {
-        StreamSource source{*stream.Get()};
+        StreamSource source{*stream.Get(), [this, opening] { return opening != opening_; }};
         file = open_file(type, source);
     }));
     if (opening != opening_) {

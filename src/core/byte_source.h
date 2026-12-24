@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -18,7 +19,8 @@ public:
     ByteSource(ByteSource&&) = delete;
     ByteSource& operator=(ByteSource&&) = delete;
 
-    [[nodiscard]] virtual std::uint64_t size() const noexcept = 0;
+    // Nothing if only reading to the end would tell.
+    [[nodiscard]] virtual std::optional<std::uint64_t> size() const noexcept = 0;
 
     // Returns how many bytes there were; fewer than asked for only at the end of the file.
     [[nodiscard]] virtual std::size_t read(std::uint64_t offset, std::span<std::byte> target) = 0;
@@ -28,7 +30,7 @@ class MemorySource final : public ByteSource {
 public:
     explicit MemorySource(std::span<const std::byte> bytes) noexcept : bytes_{bytes} {}
 
-    [[nodiscard]] std::uint64_t size() const noexcept override { return bytes_.size(); }
+    [[nodiscard]] std::optional<std::uint64_t> size() const noexcept override { return bytes_.size(); }
 
     [[nodiscard]] std::size_t read(std::uint64_t offset, std::span<std::byte> target) override
     {

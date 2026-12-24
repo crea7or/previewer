@@ -75,13 +75,14 @@ class FileReader {
 public:
     explicit FileReader(ByteSource& source) noexcept : source_{&source} {}
 
-    [[nodiscard]] std::uint64_t size() const noexcept { return source_->size(); }
+    [[nodiscard]] std::optional<std::uint64_t> size() const noexcept { return source_->size(); }
 
     // Returns the number of bytes that are there.
     std::size_t copy(std::uint64_t offset, std::span<std::byte> target)
     {
+        const std::uint64_t end = size().value_or(std::numeric_limits<std::uint64_t>::max());
         std::size_t done = 0;
-        while (done < target.size() && offset + done < size()) {
+        while (done < target.size() && offset + done < end) {
             const std::vector<std::byte>& page = page_at((offset + done) / page_size);
             const auto start = static_cast<std::size_t>((offset + done) % page_size);
             if (start >= page.size()) {
@@ -545,7 +546,9 @@ private:
         add(L"Product version", version_.text(L"ProductVersion"));
         add(L"Copyright", version_.text(L"LegalCopyright"));
         add(L"Original file name", version_.text(L"OriginalFilename"));
-        add(L"Size", grouped(file_.size()) + L" bytes");
+        if (const auto size = file_.size()) {
+            add(L"Size", grouped(*size) + L" bytes");
+        }
         add(L"Built", build_time());
         add(L"Linker version",
             std::to_wstring(optional_.MajorLinkerVersion) + L'.' + two_digits(optional_.MinorLinkerVersion));
@@ -557,7 +560,7 @@ private:
         add(L"Debug information", debug_path_);
         const auto signature = directory(IMAGE_DIRECTORY_ENTRY_SECURITY);  // a place in the file, not an address
         const bool is_signed = signature.VirtualAddress != 0 && signature.Size != 0 &&
-                               std::uint64_t{signature.VirtualAddress} + signature.Size <= file_.size();
+                               std::uint64_t{signature.VirtualAddress} + signature.Size <= file_.size().value_or(std::numeric_limits<std::uint64_t>::max());
         add(L"Digital signature", is_signed ? L"In the file. Previewer did not verify it." : L"None in the file");
     }
 

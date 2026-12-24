@@ -28,6 +28,7 @@ struct TableDocument {
 };
 
 // Finds the separator itself if none is given. Line breaks and tabs inside a cell become spaces.
+// Has no rows if one of them would be too wide.
 [[nodiscard]] TableDocument parse_table(std::wstring_view source, std::optional<wchar_t> separator);
 
 // A number as people write it: digits with separators, a sign, an exponent or a percent sign.

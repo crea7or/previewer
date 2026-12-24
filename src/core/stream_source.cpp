@@ -4,11 +4,14 @@
 
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 namespace previewer {
 namespace {
 
-constexpr std::size_t max_copy = std::size_t{256} << 20U;
+// More than any format reads, and one byte to see that there is more.
+constexpr std::size_t max_copy = (std::size_t{256} << 20U) + 1;
+constexpr std::size_t piece = 256 * 1024;
 
 struct CoTaskMemDeleter {
     void operator()(void* memory) const noexcept { ::CoTaskMemFree(memory); }
@@ -16,31 +19,31 @@ struct CoTaskMemDeleter {
 
 }  // namespace
 
-StreamSource::StreamSource(IStream& stream) : stream_{&stream}
+StreamSource::StreamSource(IStream& stream, std::function<bool()> is_closed)
+    : stream_{&stream}, is_closed_{std::move(is_closed)}
 {
     STATSTG stat{};
-    can_seek_ = SUCCEEDED(stream.Stat(&stat, STATFLAG_NONAME)) &&
-                SUCCEEDED(stream.Seek(LARGE_INTEGER{}, STREAM_SEEK_SET, nullptr));
-    if (can_seek_) {
+    if (SUCCEEDED(stream.Stat(&stat, STATFLAG_NONAME)) &&
+        SUCCEEDED(stream.Seek(LARGE_INTEGER{}, STREAM_SEEK_SET, nullptr))) {
         size_ = stat.cbSize.QuadPart;
-        return;
     }
-    constexpr std::size_t piece = 256 * 1024;
-    while (copy_.size() < max_copy) {
-        const std::size_t used = copy_.size();
-        copy_.resize(used + piece);
-        const std::size_t received = read_next(std::span{copy_}.subspan(used));
-        copy_.resize(used + received);
-        if (received < piece) {
-            break;
-        }
-    }
-    size_ = copy_.size();
 }
 
 std::size_t StreamSource::read(std::uint64_t offset, std::span<std::byte> target)
 {
-    if (!can_seek_) {
+    if (!size_) {
+        const std::size_t end = static_cast<std::size_t>(
+            std::min<std::uint64_t>(max_copy, std::min<std::uint64_t>(offset, max_copy) + target.size()));
+        while (copy_.size() < end) {
+            const std::size_t used = copy_.size();
+            const std::size_t wanted = std::min(piece, end - used);
+            copy_.resize(used + wanted);
+            const std::size_t received = read_next(std::span{copy_}.subspan(used));
+            copy_.resize(used + received);
+            if (received < wanted) {
+                break;
+            }
+        }
         return MemorySource{copy_}.read(offset, target);
     }
     if (offset != position_) {
@@ -57,6 +60,9 @@ std::size_t StreamSource::read_next(std::span<std::byte> target)
 {
     std::size_t done = 0;
     while (done < target.size()) {
+        if (is_closed_ && is_closed_()) {
+            throw HResultError{E_ABORT};
+        }
         ULONG received = 0;
         check(stream_->Read(target.data() + done, static_cast<ULONG>(target.size() - done), &received));
         if (received == 0) {

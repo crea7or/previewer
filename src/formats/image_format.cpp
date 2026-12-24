@@ -21,8 +21,9 @@ constexpr std::array file_names{FileName{L".dds"}, FileName{L".tga"}, FileName{L
         return file.read(offset, std::as_writable_bytes(part)) == part.size() && std::ranges::equal(part, signature);
     };
     constexpr std::string_view tga_end{"TRUEVISION-XFILE.\0", 18};
+    const std::uint64_t size = file.size().value_or(0);  // without one the end is not worth reading everything
     return has(0, "DDS ") || has(0, "8BPS") || has(0, "qoif") ||
-           (file.size() >= tga_end.size() && has(file.size() - tga_end.size(), tga_end));
+           (size >= tga_end.size() && has(size - tga_end.size(), tga_end));
 }
 
 MakePreview open(const FileType& type, ByteSource& file)

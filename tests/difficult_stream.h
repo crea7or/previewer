@@ -33,6 +33,7 @@ public:
         const auto part = std::string_view{content_}.substr(std::min(position_, content_.size()), std::min<std::size_t>(size, 1000));
         std::ranges::copy(part, static_cast<char*>(target));
         position_ += part.size();
+        bytes_read_ += part.size();
         *received = static_cast<ULONG>(part.size());
         return S_OK;
     }
@@ -57,6 +58,8 @@ public:
     IFACEMETHODIMP UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) noexcept override { return E_NOTIMPL; }
     IFACEMETHODIMP Clone(IStream**) noexcept override { return E_NOTIMPL; }
 
+    [[nodiscard]] std::size_t bytes_read() const noexcept { return bytes_read_; }
+
 private:
     void count_call() noexcept
     {
@@ -67,6 +70,7 @@ private:
 
     std::string content_;
     std::size_t position_ = 0;
+    std::size_t bytes_read_ = 0;
     bool can_seek_;
     int calls_left_ = 0;
     std::function<void()> action_;
