@@ -4,6 +4,9 @@
 #include "core/stream_reader.h"
 #include "views/views.h"
 
+#include <optional>
+#include <utility>
+
 namespace previewer {
 
 // --- IInitializeWithStream -------------------------------------------------
@@ -50,14 +53,38 @@ IFACEMETHODIMP PreviewHandler::SetRect(const RECT* bounds) noexcept
     });
 }
 
-Preview PreviewHandler::load_document(const std::shared_ptr<Graphics>& graphics) const
+void PreviewHandler::show_document()
 {
     FileType type = class_->fallback;
     if (const auto named = find_file_type(stream_name(*stream_.Get())); named && &class_for(named->kind) == class_) {
         type = *named;
     }
-    StreamContent content = read_stream(*stream_.Get(), size_limit(type.kind));
-    return make_preview(type, std::move(content.bytes), content.truncated, graphics);
+    // Read now: a call to Explorer lets it call us, and it could close the preview from within a later one.
+    std::optional<StreamContent> content;
+    static_cast<void>(guarded([&] { content = read_stream(*stream_.Get(), size_limit(type.kind)); }));
+
+    const auto graphics = Graphics::shared();
+    auto load = [type, graphics, content = std::move(content)]() mutable {
+        Preview preview;
+        const HRESULT result = guarded([&] {
+            if (content) {
+                preview = make_preview(type, std::move(content->bytes), content->truncated, graphics);
+            }
+        });
+        if (FAILED(result) || !preview.view) {
+            preview.view = make_message_view(L"This file could not be read.", graphics);
+        }
+        return preview;
+    };
+    window_.reset();
+    window_ = std::make_unique<PreviewWindow>(parent_, bounds_, graphics, make_theme(background_), Settings::of_user());
+    const bool has_text = type.kind != DocumentKind::svg && type.kind != DocumentKind::image;
+    if (has_text && !graphics->fonts_ready()) {
+        window_->show_later(std::move(load));
+    } else {
+        window_->show(load());
+    }
+    Graphics::preload_fonts();  // also after a picture, for its source or the next file
 }
 
 IFACEMETHODIMP PreviewHandler::DoPreview() noexcept
@@ -65,17 +92,7 @@ IFACEMETHODIMP PreviewHandler::DoPreview() noexcept
     if (!stream_ || parent_ == nullptr) {
         return E_UNEXPECTED;
     }
-    return guarded([&] {
-        auto graphics = Graphics::shared();
-        Preview preview;
-        if (FAILED(guarded([&] { preview = load_document(graphics); }))) {
-            preview.view = make_message_view(L"This file could not be read.", graphics);
-        }
-        window_.reset();
-        window_ = std::make_unique<PreviewWindow>(parent_, bounds_, std::move(graphics), make_theme(background_),
-                                                  Settings::of_user());
-        window_->show(std::move(preview));
-    });
+    return guarded([&] { show_document(); });
 }
 
 IFACEMETHODIMP PreviewHandler::Unload() noexcept

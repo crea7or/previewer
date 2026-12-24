@@ -1236,6 +1236,51 @@ private:
 };
 
 // A view that fails gives way to the source.
+void test_late_fonts(HWND parent)
+{
+    const auto graphics = std::make_shared<Graphics>();
+    const auto wait = [](std::chrono::milliseconds time) {
+        MSG message{};
+        for (const auto stop = std::chrono::steady_clock::now() + time; std::chrono::steady_clock::now() < stop;) {
+            while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+                ::DispatchMessageW(&message);
+            }
+            ::Sleep(1);
+        }
+    };
+    int loads = 0;
+    const auto load = [&loads] {
+        ++loads;
+        return preview_of(L"a.txt", "late text");
+    };
+    const auto open = [&] {
+        auto window = std::make_unique<PreviewWindow>(parent, RECT{0, 0, 600, 400}, graphics,
+                                                      make_theme(RGB(255, 255, 255)));
+        window->show_later(load);
+        return window;
+    };
+    const auto is_loaded = [](const PreviewWindow& window) {
+        return ::SendMessageW(window.handle(), PreviewWindow::is_loaded, 0, 0) == 1;
+    };
+    const auto still_open = open();
+    auto window = open();
+    CHECK(!press(*window, VK_DOWN) && !press(*window, 'F', VK_CONTROL) && !press(*window, 'S'));
+    window->set_theme(make_theme(RGB(0, 0, 0)));
+    window->set_bounds(RECT{0, 0, 300, 200});
+    wait(std::chrono::milliseconds{50});
+    CHECK(loads == 0 && !is_loaded(*window));
+    window.reset();  // closed before anything was shown
+    graphics->load_fonts();
+    wait(std::chrono::milliseconds{50});
+    CHECK(loads == 1 && is_loaded(*still_open));
+    window = open();
+    window->show(preview_of(L"b.txt", "other"));  // replaces what was waiting
+    wait(std::chrono::milliseconds{50});
+    CHECK(loads == 1);
+    press(*window, 'A', VK_CONTROL);
+    CHECK(window->selected_text() == L"other");
+}
+
 void test_settings(HWND parent)
 {
     constexpr wchar_t key[] = L"Software\\PreviewerTest-Settings";
@@ -1367,6 +1412,7 @@ void test_window()
                 report_search_speed(window);
             }
             test_settings(parent);
+            test_late_fonts(parent);
             ::DestroyWindow(parent);
         });
         CHECK(SUCCEEDED(result));

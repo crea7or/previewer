@@ -23,6 +23,7 @@ constexpr wchar_t class_name[] = L"PreviewerDocumentWindow";
 constexpr UINT_PTR layout_timer = 1;
 constexpr UINT_PTR drag_timer = 2;
 constexpr UINT_PTR poll_timer = 3;
+constexpr UINT_PTR load_timer = 4;
 constexpr UINT drag_interval = 30;  // milliseconds
 constexpr auto layout_slice = std::chrono::milliseconds{8};
 constexpr double line_step = 20.0;    // DIPs per scroll line
@@ -104,6 +105,7 @@ void PreviewWindow::unregister_class() noexcept
 
 void PreviewWindow::show(Preview preview)
 {
+    load_ = nullptr;
     drop_device();
     page_ = make_page(std::move(preview.view));
     other_ = Page{};
@@ -114,6 +116,24 @@ void PreviewWindow::show(Preview preview)
     relayout();
     watch_view();
     ::ShowWindow(window_, SW_SHOWNA);
+}
+
+void PreviewWindow::show_later(std::function<Preview()> load)
+{
+    show(Preview{});
+    load_ = std::move(load);
+    ::SetTimer(window_, load_timer, USER_TIMER_MINIMUM, nullptr);
+}
+
+void PreviewWindow::load_if_ready()
+{
+    if (load_ && !graphics_->fonts_ready()) {
+        return;
+    }
+    ::KillTimer(window_, load_timer);
+    if (const auto load = std::exchange(load_, nullptr)) {
+        show(load());
+    }
 }
 
 // With the settings of the last file.
@@ -1063,6 +1083,7 @@ LRESULT PreviewWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam
     case SearchBar::closed: close_search(); return 0;
     case OutlinePanel::chosen: go_to_entry(static_cast<std::size_t>(wparam)); return 0;
     case OutlinePanel::closed: close_outline(); return 0;
+    case is_loaded: return page_.view ? 1 : 0;
     case WM_SETCURSOR:
         if (LOWORD(lparam) == HTCLIENT && on_set_cursor()) {
             return TRUE;
@@ -1076,6 +1097,10 @@ LRESULT PreviewWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam
     case WM_TIMER:
         if (wparam == layout_timer) {
             continue_layout();
+            return 0;
+        }
+        if (wparam == load_timer) {
+            load_if_ready();
             return 0;
         }
         if (wparam == poll_timer) {

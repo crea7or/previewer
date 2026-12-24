@@ -34,6 +34,12 @@ public:
     // Lays the document out and makes the window visible.
     void show(Preview preview);
 
+    // Makes the empty window visible and calls `load` as soon as the fonts are loaded.
+    void show_later(std::function<Preview()> load);
+
+    // Sent to the window: returns 1 if the document is there.
+    static constexpr UINT is_loaded = WM_APP + 6;
+
     void set_parent(HWND parent, const RECT& bounds);
     void set_bounds(const RECT& bounds);
     void set_theme(const Theme& theme);
@@ -108,6 +114,7 @@ private:
     bool toggle_canvas();
     [[nodiscard]] Page make_page(std::unique_ptr<DocumentView> view) const;
     void watch_view() noexcept;
+    void load_if_ready();
     void poll_views();
     void replace_with_source();
 
@@ -144,6 +151,7 @@ private:
     std::unique_ptr<OutlinePanel> outline_;
     std::vector<OutlineEntry> entries_;  // in outline_
 
+    std::function<Preview()> load_;  // until the fonts are loaded
     std::function<std::unique_ptr<DocumentView>()> make_source_;  // until the source is first shown
     bool showing_source_ = false;
 

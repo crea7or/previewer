@@ -3,6 +3,7 @@
 
 #include "core/error.h"
 #include "core/file_type.h"
+#include "core/preview_window.h"
 #include "core/settings.h"
 #include "shell/class_ids.h"
 
@@ -192,6 +193,19 @@ void pump_for(IPreviewHandler& handler, std::chrono::milliseconds duration)
     }
 }
 
+// The first document of a process appears a little later than its window.
+void wait_for_document(IPreviewHandler& handler, HWND preview)
+{
+    const auto stop = Clock::now() + std::chrono::seconds{10};
+    while (::SendMessageW(preview, PreviewWindow::is_loaded, 0, 0) == 0) {
+        if (Clock::now() > stop) {
+            throw HResultError{HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
+        }
+        ::MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
+        pump_messages(handler);
+    }
+}
+
 void save_png(HWND window, const Options& options)
 {
     const HDC screen = ::GetDC(nullptr);
@@ -273,6 +287,8 @@ void run_stress(const Options& options)
         HWND preview = nullptr;
         check(ole_window->GetWindow(&preview));
         ::UpdateWindow(preview);
+        wait_for_document(*handler.Get(), preview);
+        ::UpdateWindow(preview);
         (round == 0 ? first : others) += Clock::now() - start;
         for (const LONG width : {300L, 1L, 0L, 900L}) {
             bounds.right = width;
@@ -329,13 +345,15 @@ void run(const Options& options)
     check(handler.As(&ole_window));
     HWND preview = nullptr;
     check(ole_window->GetWindow(&preview));
-    const auto loaded = Clock::now();
+    ::UpdateWindow(preview);
+    const auto opened = Clock::now();
+    wait_for_document(*handler.Get(), preview);
     ::UpdateWindow(preview);
     const auto painted = Clock::now();
     const auto milliseconds = [](Clock::duration time) {
         return std::chrono::duration<double, std::milli>(time).count();
     };
-    ::wprintf(L"load %.1f ms, first paint %.1f ms\n", milliseconds(loaded - start), milliseconds(painted - loaded));
+    ::wprintf(L"window %.1f ms, document %.1f ms\n", milliseconds(opened - start), milliseconds(painted - start));
 
     ::SetWindowLongPtrW(frame, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(handler.Get()));
     if (options.source) {

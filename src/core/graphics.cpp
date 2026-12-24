@@ -4,6 +4,8 @@
 
 #include <mutex>
 
+EXTERN_C IMAGE_DOS_HEADER __ImageBase;
+
 namespace previewer {
 namespace {
 
@@ -54,7 +56,47 @@ Graphics::Graphics()
     check(::D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, d2d_.GetAddressOf()));
     check(::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                 reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf())));
-    code_font_ = has_font(*dwrite_.Get(), L"Cascadia Mono") ? L"Cascadia Mono" : L"Consolas";
+}
+
+const std::wstring& Graphics::code_font() const
+{
+    std::call_once(code_font_known_, [this] {
+        code_font_ = has_font(*dwrite_.Get(), L"Cascadia Mono") ? L"Cascadia Mono" : L"Consolas";
+    });
+    return code_font_;
+}
+
+void Graphics::load_fonts() noexcept
+{
+    static_cast<void>(guarded([this] {
+        const auto format = make_format(code_font(), 14.0F);
+        static_cast<void>(metrics_of(*make_layout(L"a", *format.Get(), 100.0F).Get()));
+    }));
+    fonts_ready_ = true;  // or they never will be
+}
+
+void Graphics::preload_fonts() noexcept
+{
+    static_cast<void>(guarded([] {
+        auto graphics = std::make_unique<std::shared_ptr<Graphics>>(shared());
+        if ((*graphics)->loading_.exchange(true)) {
+            return;
+        }
+        const auto load = [](PTP_CALLBACK_INSTANCE, void* context) noexcept {
+            const std::unique_ptr<std::shared_ptr<Graphics>> owner{static_cast<std::shared_ptr<Graphics>*>(context)};
+            (*owner)->load_fonts();
+        };
+        TP_CALLBACK_ENVIRON environment{};
+        ::InitializeThreadpoolEnvironment(&environment);
+        // Windows keeps the DLL loaded until the callback has returned.
+        ::SetThreadpoolCallbackLibrary(&environment, &__ImageBase);
+        ::SetThreadpoolCallbackRunsLong(&environment);
+        if (::TrySubmitThreadpoolCallback(load, graphics.get(), &environment) != FALSE) {
+            static_cast<void>(graphics.release());  // now owned by the callback
+        } else {
+            (*graphics)->fonts_ready_ = true;  // they are loaded when they are used
+        }
+    }));
 }
 
 ComPtr<IDWriteTextFormat> Graphics::make_format(const std::wstring& family, float size, DWRITE_FONT_WEIGHT weight,

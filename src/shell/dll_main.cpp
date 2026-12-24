@@ -33,6 +33,9 @@ public:
         if (outer != nullptr) {
             return CLASS_E_NOAGGREGATION;
         }
+        if (class_->fallback.kind != DocumentKind::svg) {
+            Graphics::preload_fonts();  // while the host prepares the file
+        }
         const auto handler = Microsoft::WRL::Make<PreviewHandler>(*class_);
         return handler ? handler.CopyTo(id, object) : E_OUTOFMEMORY;
     }
