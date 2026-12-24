@@ -71,6 +71,17 @@ add_library(previewer_core STATIC
     src/core/text_decode.cpp
     src/core/text_search.cpp
     src/core/theme.cpp
+    src/diagram/diagram.cpp
+    src/diagram/diagram_text.cpp
+    src/diagram/drawing.cpp
+    src/diagram/flowchart_reader.cpp
+    src/diagram/graph_builder.cpp
+    src/diagram/graph_layout.cpp
+    src/diagram/graph_reader.cpp
+    src/diagram/layered_layout.cpp
+    src/diagram/sequence_layout.cpp
+    src/diagram/sequence_reader.cpp
+    src/formats/diagram_format.cpp
     src/formats/formats.cpp
     src/formats/image_format.cpp
     src/formats/markdown_format.cpp
@@ -83,12 +94,15 @@ add_library(previewer_core STATIC
     src/highlight/css_color.cpp
     src/highlight/css_lexer.cpp
     src/highlight/data_lexers.cpp
+    src/highlight/diagram_lexer.cpp
     src/highlight/html_lexer.cpp
     src/highlight/language.cpp
     src/highlight/lexer.cpp
     src/highlight/markdown_lexer.cpp
     src/highlight/outline.cpp
     src/highlight/script_lexers.cpp
+    src/views/diagram_picture.cpp
+    src/views/diagram_view.cpp
     src/views/hex_view.cpp
     src/views/highlights.cpp
     src/views/embedded_images.cpp
@@ -137,7 +151,7 @@ target_link_libraries(preview_host PRIVATE previewer_core ole32 user32 gdi32 shl
 add_dependencies(preview_host previewer previewer_svg)
 
 include(CTest)
-set(test_areas core highlight document picture program registration window random)
+set(test_areas core highlight document diagram picture program registration window random)
 list(TRANSFORM test_areas REPLACE "(.+)" "tests/\\1_tests.cpp" OUTPUT_VARIABLE test_files)
 add_executable(previewer_tests tests/main.cpp tests/test.cpp ${test_files}
     src/shell/preview_handler.cpp src/shell/registration.cpp src/shell/thumbnail_provider.cpp

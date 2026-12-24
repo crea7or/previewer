@@ -1,0 +1,17 @@
+---
+title: From an order to a parcel
+---
+flowchart TD
+    %% Colours are ignored, everything else is drawn.
+    start([Order arrives]) --> stock{In stock?}
+    stock -->|yes| pack[Pack the goods]
+    stock -- no --> buy[[Buy more]]
+    buy -.-> stock
+    subgraph house [Warehouse]
+        pack --> label[/Print the label/]
+        label --> ready((Ready))
+    end
+    ready ==> van[(Delivery plan)]
+    pack & van --> mail>Tell the customer]
+    classDef good fill:#dfd
+    class ready good

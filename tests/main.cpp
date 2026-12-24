@@ -13,6 +13,7 @@ namespace previewer::tests {
 void run_core_tests();
 void run_highlight_tests();
 void run_document_tests();
+void run_diagram_tests();
 void run_picture_tests();
 void run_program_tests();
 void run_registration_tests();
@@ -32,6 +33,7 @@ constexpr Area areas[]{
     {"core", run_core_tests},
     {"highlight", run_highlight_tests},
     {"document", run_document_tests},
+    {"diagram", run_diagram_tests},
     {"picture", run_picture_tests},
     {"program", run_program_tests},
     {"registration", run_registration_tests},

@@ -224,6 +224,9 @@ enum class Markup : std::uint8_t { html, xml };  // xml has no script and style 
 [[nodiscard]] LexState lex_batch(std::wstring_view text, LineRange line, LexState state, std::vector<Token>& tokens);
 [[nodiscard]] LexState lex_cmake(std::wstring_view text, LineRange line, LexState state, std::vector<Token>& tokens);
 
+[[nodiscard]] LexState lex_diagram(Language language, std::wstring_view text, LineRange line, LexState state,
+                                   std::vector<Token>& tokens);
+
 [[nodiscard]] LexState lex_hex_dump(std::wstring_view text, LineRange line, LexState state, std::vector<Token>& tokens);
 [[nodiscard]] LexState lex_json(std::wstring_view text, LineRange line, LexState state, std::vector<Token>& tokens);
 [[nodiscard]] LexState lex_yaml(std::wstring_view text, LineRange line, LexState state, std::vector<Token>& tokens);

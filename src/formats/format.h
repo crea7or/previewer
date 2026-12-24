@@ -54,6 +54,7 @@ struct Format {
 extern const Format source_format;
 extern const Format markdown_format;
 extern const Format table_format;
+extern const Format diagram_format;
 extern const Format svg_format;
 extern const Format image_format;
 extern const Format program_format;

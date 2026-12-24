@@ -4,6 +4,7 @@
 // Only heights are kept. DirectWrite layouts exist for the visible blocks alone.
 
 #include "core/error.h"
+#include "views/diagram_picture.h"
 #include "views/embedded_images.h"
 #include "views/highlights.h"
 #include "views/markdown_document.h"
@@ -49,7 +50,7 @@ class MarkdownView final : public DocumentView {
 public:
     MarkdownView(MarkdownDocument document, std::shared_ptr<Graphics> graphics)
         : document_{std::move(document)}, graphics_{std::move(graphics)}, images_{document_.images},
-          bitmaps_(document_.images.size())
+          bitmaps_(document_.images.size()), diagram_sizes_(document_.diagrams.size())
     {
         const std::wstring body = L"Segoe UI";
         body_format_ = graphics_->make_format(body, body_size, DWRITE_FONT_WEIGHT_NORMAL, 1.15F);
@@ -199,7 +200,7 @@ public:
             const std::size_t index = first_visible_ + i;
             const auto top = static_cast<float>(top_of(index) - viewport.y);
             paint_quotes(target, index, top);
-            paint_block(target, index, visible_[i], top, highlights);
+            paint_block(target, index, visible_[i], top, viewport, highlights);
         }
     }
 
@@ -349,6 +350,7 @@ private:
     struct VisibleBlock {
         std::vector<CellLayout> cells;
         ComPtr<IDWriteTextLayout> marker;
+        std::shared_ptr<const DiagramPicture> diagram;
     };
     // A block that became higher or lower.
     struct Change {
@@ -371,14 +373,19 @@ private:
     // Or else its caption.
     [[nodiscard]] bool shows_picture(const Block& block) const noexcept
     {
-        return block.kind == BlockKind::image && !images_[block.image].empty();
+        return block.kind == BlockKind::diagram || (block.kind == BlockKind::image && !images_[block.image].empty());
+    }
+
+    [[nodiscard]] float picture_width(const Block& block) const noexcept
+    {
+        return block.kind == BlockKind::diagram ? diagram_sizes_[block.diagram].width : images_[block.image].size.width;
     }
 
     [[nodiscard]] DocumentRect picture_place(std::size_t index) const noexcept
     {
         const Block& block = document_.blocks[index];
         return {static_cast<double>(page_margin + indent_of(block)), top_of(index),
-                std::min(images_[block.image].size.width, text_width(block)), heights_[index]};
+                std::min(picture_width(block), text_width(block)), heights_[index]};
     }
 
     // --- measuring ---------------------------------------------------------
@@ -458,6 +465,7 @@ private:
                    2.0F * cell_padding_y;
         case BlockKind::heading:
             return text_of(heading_sizes[std::clamp<std::size_t>(block.level, 1, heading_sizes.size()) - 1], width);
+        case BlockKind::diagram: return static_cast<float>(lines_[index]) * 40.0F;
         case BlockKind::image:
         case BlockKind::paragraph: break;
         }
@@ -470,6 +478,10 @@ private:
         switch (block.kind) {
         case BlockKind::rule: return 1.0F;
         case BlockKind::image: return image_height(block);
+        case BlockKind::diagram: {
+            const DrawingSize size = make_diagram(block)->size();
+            return size.height * std::min(1.0F, text_width(block) / size.width);
+        }
         case BlockKind::code: {
             const float padding = (block.continues ? 0.0F : code_padding) + (is_code_continued(index) ? 0.0F : code_padding);
             return text_height(block, 0, text_width(block) - 2.0F * code_padding) + padding;
@@ -585,6 +597,17 @@ private:
         return columns;
     }
 
+    // Only kept while it is in view.
+    [[nodiscard]] std::shared_ptr<const DiagramPicture> make_diagram(const Block& block)
+    {
+        auto picture = DiagramPicture::make(document_.diagrams[block.diagram], *graphics_);
+        if (!picture) {  // the parser has left such diagrams out
+            check(E_UNEXPECTED);
+        }
+        diagram_sizes_[block.diagram] = picture->size();
+        return picture;
+    }
+
     [[nodiscard]] float image_height(const Block& block)
     {
         const auto start = std::chrono::steady_clock::now();
@@ -622,6 +645,7 @@ private:
         const float left = page_margin + indent_of(block);
         switch (block.kind) {
         case BlockKind::rule: break;
+        case BlockKind::diagram: visible.diagram = make_diagram(block); break;
         case BlockKind::image:
             if (images_[block.image].empty()) {
                 visible.cells.push_back(CellLayout{.layout = make_alternative(block), .x = left});
@@ -718,7 +742,7 @@ private:
     }
 
     void paint_block(ID2D1RenderTarget& target, std::size_t index, const VisibleBlock& visible, float top,
-                     const Highlights& highlights) const
+                     const Viewport& viewport, const Highlights& highlights) const
     {
         const Block& block = document_.blocks[index];
         const float left = page_margin + indent_of(block);
@@ -746,6 +770,14 @@ private:
                 paint_picture_highlight(target, index, D2D1::RectF(left, top, left + width, bottom), highlights);
             }
             break;
+        case BlockKind::diagram: {
+            const float scale = std::min(1.0F, (right - left) / visible.diagram->size().width);
+            visible.diagram->paint(target, brushes, D2D1::Point2F(left, top), scale,
+                                   D2D1::RectF(0.0F, 0.0F, viewport.width, viewport.height), {});
+            paint_picture_highlight(target, index,
+                                    D2D1::RectF(left, top, left + visible.diagram->size().width * scale, bottom), highlights);
+            break;
+        }
         case BlockKind::paragraph: break;
         }
 
@@ -882,6 +914,7 @@ private:
     std::vector<std::vector<float>> table_columns_;
     EmbeddedImages images_;
     std::vector<ComPtr<ID2D1Bitmap>> bitmaps_;
+    std::vector<DrawingSize> diagram_sizes_;  // known when they are measured
     std::vector<std::size_t> image_blocks_;  // of each image
     std::vector<Change> changes_;            // since the last settle()
     std::chrono::milliseconds patience_ = patience;
@@ -898,7 +931,7 @@ private:
     return std::ranges::all_of(document.blocks, [](const Block& block) {
         const bool has_text = std::ranges::any_of(
             block.cells, [](const RichText& cell) { return cell.text.find_first_not_of(L" \n") != std::wstring::npos; });
-        return !has_text && block.kind != BlockKind::rule && block.kind != BlockKind::image &&
+        return !has_text && block.kind != BlockKind::rule && block.kind != BlockKind::image && block.kind != BlockKind::diagram &&
                block.marker.kind == ListMarker::Kind::none;
     });
 }

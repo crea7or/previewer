@@ -2,6 +2,7 @@
 // Markdown parsed into a flat list of blocks, independent of fonts and window size.
 
 #include "core/theme.h"
+#include "diagram/diagram.h"
 #include "highlight/lexer.h"
 
 #include <cstddef>
@@ -41,7 +42,7 @@ struct RichText {
     Alignment alignment = Alignment::left;
 };
 
-enum class BlockKind : std::uint8_t { paragraph, heading, code, rule, table_row, image };
+enum class BlockKind : std::uint8_t { paragraph, heading, code, rule, table_row, image, diagram };
 
 struct ListMarker {
     enum class Kind : std::uint8_t { none, bullet, number, unchecked, checked };
@@ -65,10 +66,11 @@ struct Block {
     ThemeColor color = ThemeColor::text;
     ListMarker marker;
     std::vector<QuoteBar> quotes;
-    std::vector<RichText> cells;  // one entry, except for table rows; the caption of an image
+    std::vector<RichText> cells;  // one entry, except for table rows; the caption of an image, the source of a diagram
     std::vector<Token> tokens;    // code only
     std::uint32_t table = no_index;
     std::uint32_t image = no_index;
+    std::uint32_t diagram = no_index;
 };
 
 struct Table {
@@ -91,6 +93,7 @@ struct MarkdownDocument {
     std::vector<std::wstring> links;
     std::vector<Table> tables;
     std::vector<EmbeddedImage> images;
+    std::vector<std::vector<Diagram>> diagrams;  // of a code block each
     std::vector<Anchor> anchors;  // headings, for "#name" links
 };
 

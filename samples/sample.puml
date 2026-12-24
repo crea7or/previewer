@@ -1,0 +1,75 @@
+' Three diagrams in one file.
+@startuml
+title Signing in
+autonumber
+actor User
+participant "Web shop" as Shop
+control Login
+database Accounts
+
+User -> Shop ++ : open the page
+Shop -> Login ++ : who is this?
+Login -> Accounts : find the account
+Accounts --> Login : name and password hash
+alt the password is right
+    Login --> Shop : a new session
+    note right of Login: Sessions end\nafter one hour
+else it is wrong
+    Login -[#red]>x Shop : refused
+    loop at most 3 times
+        Shop -> User : ask again
+    end
+end
+deactivate Login
+== Later ==
+Shop -> Shop : remember the user
+create participant Mail
+Shop -> Mail : send a greeting
+destroy Mail
+return the home page
+@enduml
+
+@startuml
+title Shapes
+interface Drawable {
+  +draw(canvas: Canvas): void
+}
+abstract class Shape {
+  #name: String
+  +area(): double
+}
+class Circle {
+  -radius: double
+  +area(): double
+}
+class Square extends Shape implements Drawable {
+  -side: double
+  +area(): double
+}
+enum Color {
+  RED
+  GREEN
+}
+Shape <|-- Circle
+Drawable <|.. Circle
+Shape "1" *-- "0..*" Point : corners
+Shape --> Color : has
+note left of Circle: Drawn without\nany corners
+@enduml
+
+@startuml
+title Parts of the shop
+actor Customer
+package "Web shop" {
+  [Pages] as pages
+  [Orders] as orders
+  database "Order data" as data
+}
+cloud "Payment service" as pay
+() "REST" as rest
+Customer --> pages
+pages --> orders : new order
+orders --> data
+orders --> rest
+rest -- pay
+@enduml

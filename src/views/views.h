@@ -3,6 +3,7 @@
 
 #include "core/document_view.h"
 #include "core/graphics.h"
+#include "diagram/diagram.h"
 #include "highlight/language.h"
 #include "views/program_file.h"
 
@@ -36,6 +37,10 @@ struct MarkdownDocument;
                                                                std::shared_ptr<Graphics> graphics);
 
 [[nodiscard]] std::unique_ptr<DocumentView> make_program_view(const ProgramFile& program,
+                                                              std::shared_ptr<Graphics> graphics);
+
+// Diagrams that cannot be drawn are shown as their source with the reason. Returns null for very long texts.
+[[nodiscard]] std::unique_ptr<DocumentView> make_diagram_view(const std::wstring& text, DiagramLanguage language,
                                                               std::shared_ptr<Graphics> graphics);
 
 // Looks for the separator of the cells itself if none is given. Returns null if there are no cells or

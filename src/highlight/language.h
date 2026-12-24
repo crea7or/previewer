@@ -31,6 +31,8 @@ enum class Language : std::uint8_t {
     powershell,
     batch,
     cmake,
+    plantuml,
+    mermaid,
     hex_dump,  // what make_hex_dump() writes
     markdown,
 };

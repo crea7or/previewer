@@ -1,6 +1,7 @@
 #include "views/markdown_document.h"
 
 #include "core/error.h"
+#include "diagram/drawing.h"
 #include "highlight/language.h"
 
 #include <md4c.h>
@@ -467,10 +468,34 @@ private:
         push_indent(list_indent);
     }
 
+    // Returns false if it cannot be drawn, so that its source is shown.
+    bool add_diagram(Language language, std::wstring_view code)
+    {
+        auto diagrams =
+            parse_diagrams(language == Language::mermaid ? DiagramLanguage::mermaid : DiagramLanguage::plantuml, code).diagrams;
+        // The real sizes of the texts do not change if there is too much to draw.
+        const auto measure = [](std::wstring_view, LabelStyle, float) { return DrawingSize{10.0F, 10.0F}; };
+        if (diagrams.empty() || !lay_out_diagrams(diagrams, measure)) {
+            return false;
+        }
+        Block& block = add_block(BlockKind::diagram, 12.0F);
+        block.diagram = static_cast<std::uint32_t>(document_.diagrams.size());
+        document_.diagrams.push_back(std::move(diagrams));
+        while (code.ends_with(L'\n')) {
+            code.remove_suffix(1);
+        }
+        block.cells.push_back(RichText{.text = std::wstring{code}});
+        return true;
+    }
+
     void add_code()
     {
         const Language language = code_language_;
         const std::wstring_view code{raw_};
+        if ((language == Language::plantuml || language == Language::mermaid) && add_diagram(language, code)) {
+            raw_.clear();
+            return;
+        }
         LexState state;
         std::size_t position = 0;
         bool first = true;

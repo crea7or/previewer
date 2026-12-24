@@ -8,7 +8,7 @@
 namespace previewer {
 namespace {
 
-constexpr std::array<const Format*, 6> formats{&source_format, &markdown_format, &table_format,
+constexpr std::array<const Format*, 7> formats{&source_format, &markdown_format, &table_format,  &diagram_format,
                                                &svg_format,    &image_format,    &program_format};
 
 [[nodiscard]] std::optional<FileType> find_name(std::wstring_view name) noexcept

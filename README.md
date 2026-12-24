@@ -44,6 +44,7 @@ pane and end `prevhost.exe` in Task Manager; for thumbnails, close the folder wi
 |---|---|
 | Markdown (GitHub flavour) | `.md` `.markdown` `.mdown` `.mkd` |
 | SVG | `.svg` |
+| Diagrams: PlantUML, Mermaid (prototype) | `.puml` `.plantuml` `.pu` `.iuml` `.wsd`, `.mmd` `.mermaid`, and code blocks in Markdown |
 | Images that Windows does not show well | `.dds` `.tga` `.psd` `.psb` `.qoi` |
 | Tables | `.csv` `.tsv` |
 | C, C++ | `.c` `.h` `.cpp` `.cc` `.cxx` `.hpp` `.hh` `.hxx` `.inl` `.ipp` `.ixx` `.cppm` |
@@ -93,6 +94,9 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
   previewer. To allow one you trust: right-click, Properties, Unblock. You may have to sign in again.
 - Images linked from Markdown are not shown, only embedded `data:` ones: Explorer gives a
   previewer the file's content, not its folder.
+- Diagrams: sequence, class, state, component and use case diagrams of PlantUML, and sequence diagrams, flowcharts,
+  class and state diagrams of Mermaid. All others, and diagrams with a statement that is not known, are shown as
+  their source with the reason. Colours and styles are ignored, `!include` is never followed.
 - SVG: the CSS `font:` shorthand, filters and scripts are not supported. Drawings that need more than
   5 seconds or 768 MB show their source. Text in a drawing cannot be selected; press `S` for the source.
 - DDS: the largest level of the first texture is shown. PSD: the finished picture that Photoshop saves with

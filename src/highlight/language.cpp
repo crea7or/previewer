@@ -105,6 +105,10 @@ constexpr auto fence_names = std::to_array<FenceName>({
     {L"mdown", Language::markdown},
     {L"mkd", Language::markdown},
     {L"svg", Language::html},
+    {L"plantuml", Language::plantuml},
+    {L"puml", Language::plantuml},
+    {L"mermaid", Language::mermaid},
+    {L"mmd", Language::mermaid},
 });
 
 constexpr wchar_t to_lower_ascii(wchar_t ch) noexcept
