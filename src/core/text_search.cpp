@@ -55,4 +55,36 @@ std::vector<std::uint32_t> find_all(std::wstring_view text, std::wstring_view qu
     return matches;
 }
 
+void TextSearch::find(std::wstring_view text, std::wstring query)
+{
+    query_ = std::move(query);
+    matches_ = find_all(text, query_);
+}
+
+TextRange TextSearch::from(std::size_t position) const
+{
+    const auto next = std::ranges::lower_bound(matches_, position);
+    return match_at(next == matches_.end() ? matches_.front() : *next);
+}
+
+TextRange TextSearch::before(std::size_t position) const
+{
+    const auto next = std::ranges::lower_bound(matches_, position);
+    return match_at(next == matches_.begin() ? matches_.back() : *std::prev(next));
+}
+
+std::wstring TextSearch::status(TextRange selection) const
+{
+    if (query_.empty()) {
+        return {};
+    }
+    if (matches_.empty()) {
+        return L"No results";
+    }
+    const std::wstring count = std::to_wstring(matches_.size());
+    const auto found = std::ranges::lower_bound(matches_, selection.begin);
+    const bool on_match = found != matches_.end() && match_at(*found) == selection;
+    return on_match ? std::to_wstring(found - matches_.begin() + 1) + L" of " + count : count + L" found";
+}
+
 }  // namespace previewer

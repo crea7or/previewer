@@ -1097,6 +1097,90 @@ void test_search()
     CHECK(find_all(L"x \x041F\x0420", L"\x043F\x0440") == (Matches{2}));
     CHECK(find_all(L"abc", L"").empty());
     CHECK(find_all(L"ab", L"abc").empty());
+
+    TextSearch search;
+    CHECK(search.status({}).empty());
+    search.find(L"one two One", L"one");
+    CHECK(search.from(0) == (TextRange{0, 3}) && search.from(1) == (TextRange{8, 11}));
+    CHECK(search.from(9) == (TextRange{0, 3}));  // starts again
+    CHECK(search.before(8) == (TextRange{0, 3}) && search.before(0) == (TextRange{8, 11}));
+    CHECK(search.status({8, 11}) == L"2 of 2" && search.status({8, 10}) == L"2 found");
+    search.find(L"text", L"none");
+    CHECK(search.status({}) == L"No results");
+}
+
+void test_commands()
+{
+    CHECK(command_for({.key = L'C', .control = true}) == Command::copy);
+    CHECK(command_for({.key = L'C'}) == Command::none);
+    CHECK(command_for({.key = L'S'}) == Command::source);
+    CHECK(command_for({.key = L'S', .control = true}) == Command::none);
+    CHECK(command_for({.key = VK_F3}) == Command::next_match);
+    CHECK(command_for({.key = VK_F3, .shift = true}) == Command::previous_match);
+    CHECK(command_for({.key = VK_HOME, .control = true}) == command_for({.key = VK_HOME}));
+}
+
+// 1000 lines of 10 characters, each 10 x 20 DIPs.
+class GridView final : public DocumentView {
+public:
+    GridView()
+    {
+        for (int line = 0; line < 1000; ++line) {
+            text_ += L"two words\n";
+        }
+    }
+    void attach_device(ID2D1RenderTarget&, const BrushSet&, const Theme&) override {}
+    void detach_device() noexcept override {}
+    double layout(float, float, double y) override { return y; }
+    [[nodiscard]] DocumentSize size() const noexcept override { return {100.0, 20'000.0}; }
+    void prepare(const Viewport&) override {}
+    void paint(ID2D1RenderTarget&, const Viewport&, const Highlights&) const override {}
+    [[nodiscard]] std::wstring_view text() override { return text_; }
+    [[nodiscard]] std::size_t position_at(double x, double y) override
+    {
+        return static_cast<std::size_t>(y / 20.0) * 10 + static_cast<std::size_t>(x / 10.0);
+    }
+    [[nodiscard]] DocumentRect locate(std::size_t position) override
+    {
+        return {static_cast<double>(position % 10) * 10.0, static_cast<double>(position / 10) * 20.0, 10.0F, 20.0F};
+    }
+
+private:
+    std::wstring text_;
+};
+
+void test_page()
+{
+    const Surface surface{.size = {200, 100}, .dpi_scale = 2.0F};  // 100 x 50 DIPs
+    Page page{std::make_unique<GridView>(), 1.0F};
+    page.lay_out(surface);
+    page.scroll_to(surface, -5.0, 1.0e9);
+    CHECK(page.x() == 0.0 && page.y() == 19'950.0);
+    page.scroll_to(surface, 50.0, 100.3);
+    CHECK(page.x() == 0.0 && page.y() == 100.5);  // whole pixels
+
+    page.scroll_to(surface, 0.0, 100.0);
+    CHECK(page.position_under(surface, {20, 0}) == 51);
+    CHECK(page.set_zoom(surface, 2.0F, {20, 40}));
+    CHECK(page.position_under(surface, {20, 40}) == 61);  // still the same place
+    CHECK(page.set_zoom(surface, 100.0F, {}) && page.zoom() == Page::max_zoom);
+    CHECK(!page.set_zoom(surface, 200.0F, {}));
+    page.set_zoom(surface, 1.0F, {});
+
+    page.select(29, 14);
+    CHECK(page.selection() == (TextRange{14, 29}) && page.caret() == 14);
+    CHECK(page.selected_text() == L"words\r\ntwo words");
+    CHECK(page.word_at(16) == (TextRange{14, 19}) && page.word_at(0) == (TextRange{0, 3}));
+
+    page.scroll_to(surface, 0.0, 0.0);
+    page.reveal(surface, {5000, 5003}, 0.0F);
+    const double y = page.y();
+    CHECK(y < 10'000.0 && y + 50.0 >= 10'020.0);
+    page.reveal(surface, {5000, 5003}, 0.0F);
+    CHECK(page.y() == y);  // already there
+
+    const Page empty;
+    CHECK(!empty.has_text() && empty.selected_text().empty() && !empty.link_under(surface, {}));
 }
 
 [[nodiscard]] Preview preview_of(std::wstring_view name, std::string_view text)
@@ -1879,6 +1963,8 @@ int main()
     test_css_colors();
     test_brackets();
     test_search();
+    test_commands();
+    test_page();
     test_window();
     test_programs();
     test_recognition();
