@@ -130,7 +130,7 @@ include(CTest)
 set(test_areas core highlight document picture program registration window random)
 list(TRANSFORM test_areas REPLACE "(.+)" "tests/\\1_tests.cpp" OUTPUT_VARIABLE test_files)
 add_executable(previewer_tests tests/main.cpp tests/test.cpp ${test_files}
-    src/shell/registration.cpp src/shell/thumbnail_provider.cpp
+    src/shell/preview_handler.cpp src/shell/registration.cpp src/shell/thumbnail_provider.cpp
     src/worker/image_decoder.cpp src/worker/image_scaler.cpp src/worker/svg_guard.cpp)
 target_include_directories(previewer_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(previewer_tests SYSTEM PRIVATE third_party/bcdec)

@@ -56,16 +56,22 @@ IFACEMETHODIMP PreviewHandler::SetRect(const RECT* bounds) noexcept
 
 void PreviewHandler::show_document()
 {
+    // Explorer can close the preview, or open another file, while it answers our calls to the stream.
+    const ComPtr<IStream> stream = stream_;
+    const unsigned opening = ++opening_;
     FileType type = class_->fallback;
-    if (const auto named = find_file_type(stream_name(*stream_.Get())); named && &class_for(*named->format) == class_) {
+    if (const auto named = find_file_type(stream_name(*stream.Get())); named && &class_for(*named->format) == class_) {
         type = *named;
     }
-    // Read now: a call to Explorer lets it call us, and it could close the preview from within a later one.
+    // Read now, so that nothing below calls Explorer: from there on the preview cannot be closed.
     std::optional<OpenedFile> file;
     static_cast<void>(guarded([&] {
-        StreamSource source{*stream_.Get()};
+        StreamSource source{*stream.Get()};
         file = open_file(type, source);
     }));
+    if (opening != opening_) {
+        return;
+    }
 
     const auto graphics = Graphics::shared();
     const bool needs_fonts = !file || file->format->needs_fonts;
@@ -101,6 +107,7 @@ IFACEMETHODIMP PreviewHandler::DoPreview() noexcept
 
 IFACEMETHODIMP PreviewHandler::Unload() noexcept
 {
+    ++opening_;
     window_.reset();
     stream_.Reset();
     return S_OK;

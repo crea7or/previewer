@@ -57,6 +57,7 @@ private:
     ComPtr<IUnknown> site_;
     ComPtr<IPreviewHandlerFrame> frame_;
     std::unique_ptr<PreviewWindow> window_;
+    unsigned opening_ = 0;  // changes when a file that is being opened is not wanted any more
 };
 
 }  // namespace previewer

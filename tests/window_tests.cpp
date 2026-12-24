@@ -1,10 +1,12 @@
 // Tests of the preview window, with real messages on a desktop of its own.
 
+#include "tests/difficult_stream.h"
 #include "tests/test.h"
 #include "core/error.h"
 #include "core/preview_window.h"
 #include "formats/format.h"
 #include "formats/open_content.h"
+#include "shell/preview_handler.h"
 #include "views/views.h"
 
 #include <array>
@@ -454,6 +456,45 @@ void report_search_speed(PreviewWindow& window)
     }
 }
 
+// Explorer can close a preview from within any call to the stream of the file.
+void test_closing_while_opening(HWND parent)
+{
+    constexpr RECT bounds{0, 0, 600, 400};
+    const auto open = [&](int closing_call) {
+        const auto handler = Microsoft::WRL::Make<PreviewHandler>(handler_classes.front());
+        const auto stream = Microsoft::WRL::Make<DifficultStream>("int a;", true);
+        stream->on_call(closing_call, [&handler] { handler->Unload(); });
+        CHECK(handler->Initialize(stream.Get(), STGM_READ) == S_OK);
+        CHECK(handler->SetWindow(parent, &bounds) == S_OK);
+        CHECK(handler->DoPreview() == S_OK);
+        HWND window = nullptr;
+        const bool has_window = handler->GetWindow(&window) == S_OK;
+        CHECK(handler->Unload() == S_OK);
+        return has_window;
+    };
+    CHECK(open(0));
+    for (int call = 1; call <= 4; ++call) {
+        CHECK(!open(call));
+    }
+
+    // Another file instead: the first one must not replace it.
+    const auto handler = Microsoft::WRL::Make<PreviewHandler>(handler_classes.front());
+    const auto first = Microsoft::WRL::Make<DifficultStream>("int a;", true);
+    const auto second = Microsoft::WRL::Make<DifficultStream>("int b;", true);
+    HWND window = nullptr;
+    first->on_call(3, [&] {
+        handler->Unload();
+        handler->Initialize(second.Get(), STGM_READ);
+        handler->DoPreview();
+        handler->GetWindow(&window);
+    });
+    CHECK(handler->Initialize(first.Get(), STGM_READ) == S_OK);
+    CHECK(handler->SetWindow(parent, &bounds) == S_OK);
+    CHECK(handler->DoPreview() == S_OK);
+    HWND shown = nullptr;
+    CHECK(handler->GetWindow(&shown) == S_OK && shown == window);
+}
+
 // Runs on a window station of its own: the user's clipboard, focus and screen stay as they are.
 void test_window()
 {
@@ -494,6 +535,7 @@ void test_window()
             }
             test_settings(parent);
             test_late_fonts(parent);
+            test_closing_while_opening(parent);
             ::DestroyWindow(parent);
         });
         CHECK(SUCCEEDED(result));
