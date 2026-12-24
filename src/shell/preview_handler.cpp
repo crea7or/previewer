@@ -2,6 +2,7 @@
 
 #include "core/error.h"
 #include "core/stream_reader.h"
+#include "formats/format.h"
 #include "views/views.h"
 
 #include <optional>
@@ -56,24 +57,24 @@ IFACEMETHODIMP PreviewHandler::SetRect(const RECT* bounds) noexcept
 void PreviewHandler::show_document()
 {
     FileType type = class_->fallback;
-    if (const auto named = find_file_type(stream_name(*stream_.Get())); named && &class_for(named->kind) == class_) {
+    if (const auto named = find_file_type(stream_name(*stream_.Get())); named && &class_for(*named->format) == class_) {
         type = *named;
     }
     // Read now: a call to Explorer lets it call us, and it could close the preview from within a later one.
     std::optional<StreamContent> content;
-    static_cast<void>(guarded([&] { content = read_stream(*stream_.Get(), size_limit(type.kind)); }));
+    static_cast<void>(guarded([&] { content = read_stream(*stream_.Get(), type.format->max_bytes); }));
     static_cast<void>(guarded([&] {
         if (!content) {
             return;
         }
-        const std::size_t limit = size_limit(type.kind);
+        const std::size_t limit = type.format->max_bytes;
         type = recognize_type(type, content->bytes);
-        if (content->truncated && size_limit(type.kind) > limit) {
-            content = read_stream(*stream_.Get(), size_limit(type.kind));
+        if (content->truncated && type.format->max_bytes > limit) {
+            content = read_stream(*stream_.Get(), type.format->max_bytes);
         }
     }));
     std::optional<ProgramFile> program;
-    if (type.kind == DocumentKind::program) {
+    if (type.format == &program_format) {
         static_cast<void>(guarded([&] {
             StreamSource source{*stream_.Get()};
             program = read_program(source);
@@ -85,7 +86,7 @@ void PreviewHandler::show_document()
         Preview preview;
         const HRESULT result = guarded([&] {
             if (content) {
-                preview = make_preview(type, std::move(content->bytes), content->truncated, graphics, program);
+                preview = make_preview({type, std::move(*content), std::move(program), graphics});
             }
         });
         if (FAILED(result) || !preview.view) {
@@ -95,8 +96,7 @@ void PreviewHandler::show_document()
     };
     window_.reset();
     window_ = std::make_unique<PreviewWindow>(parent_, bounds_, graphics, make_theme(background_), Settings::of_user());
-    const bool has_text = type.kind != DocumentKind::svg && type.kind != DocumentKind::image;
-    if (has_text && !graphics->fonts_ready()) {
+    if (type.format->needs_fonts && !graphics->fonts_ready()) {
         window_->show_later(std::move(load));
     } else {
         window_->show(load());

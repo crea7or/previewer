@@ -4,7 +4,7 @@
 // lex_line() colours one line and returns the state the next line starts with.
 // A view keeps one small state per line, so it lexes only the lines it shows.
 
-#include "core/file_type.h"
+#include "highlight/language.h"
 
 #include <cstddef>
 #include <cstdint>

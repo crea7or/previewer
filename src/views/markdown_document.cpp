@@ -1,7 +1,7 @@
 #include "views/markdown_document.h"
 
 #include "core/error.h"
-#include "core/file_type.h"
+#include "highlight/language.h"
 
 #include <md4c.h>
 

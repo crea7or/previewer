@@ -1,11 +1,11 @@
 // Unit and robustness tests. No framework: CHECK records a failure and goes on.
 
 #include "core/error.h"
-#include "core/file_type.h"
 #include "core/preview_window.h"
 #include "core/stream_reader.h"
 #include "core/text_decode.h"
 #include "core/text_search.h"
+#include "formats/format.h"
 #include "highlight/css_color.h"
 #include "highlight/lexer.h"
 #include "highlight/outline.h"
@@ -103,7 +103,7 @@ void test_decoding()
 
 void test_file_types()
 {
-    CHECK(find_file_type(L"C:\\x\\README.MD")->kind == DocumentKind::markdown);
+    CHECK(find_file_type(L"C:\\x\\README.MD")->format == &markdown_format);
     CHECK(find_file_type(L"a.b.tsx")->language == Language::typescript);
     CHECK(!find_file_type(L"C:\\dir.cpp\\file"));
     CHECK(!find_file_type(L"file.xyz"));
@@ -118,8 +118,16 @@ void test_file_types()
     CHECK(find_file_type(L"CMakeLists.txt")->language == Language::cmake);
     CHECK(find_file_type(L"notes.txt")->language == Language::plain);
     CHECK(find_file_type(L".editorconfig")->language == Language::ini);
-    CHECK(find_file_type(L"SETUP.EXE")->kind == DocumentKind::program);
-    CHECK(find_file_type(L"a.dll")->kind == DocumentKind::program);
+    CHECK(find_file_type(L"SETUP.EXE")->format == &program_format);
+    CHECK(!find_file_type(L"C:\\makelists.txt.zip"));
+    CHECK(language_from_fence(L"mdown") == Language::markdown);
+    for (const Format* const format : all_formats()) {
+        for (const FileName& file : format->file_names) {
+            CHECK(find_file_type(L"C:\\folder\\x" + std::wstring{file.is_extension() ? file.name : L".txt"}).has_value());
+            CHECK(find_file_type(file.name)->format == format);  // no two formats share a name
+        }
+    }
+    CHECK(find_file_type(L"a.dll")->format == &program_format);
 }
 
 void test_cpp()
@@ -1032,7 +1040,7 @@ void test_search()
 
 [[nodiscard]] Preview preview_of(std::wstring_view name, std::string_view text, bool truncated = false)
 {
-    return make_preview(find_file_type(name).value(), bytes_of(text), truncated, Graphics::shared());
+    return make_preview({find_file_type(name).value(), {bytes_of(text), truncated}, std::nullopt, Graphics::shared()});
 }
 
 // All other keys count as released, whatever the user is typing meanwhile.
@@ -1656,26 +1664,26 @@ void test_programs()
 
 void test_recognition()
 {
-    const auto kind_of = [](std::wstring_view name, const std::string& bytes) {
-        return recognize_type(find_file_type(name).value(), std::as_bytes(std::span{bytes})).kind;
+    const auto format_of = [](std::wstring_view name, const std::string& bytes) {
+        return recognize_type(find_file_type(name).value(), std::as_bytes(std::span{bytes})).format;
     };
     const std::string program = program_bytes(true);
     for (const auto* name : {L"a.dat", L"a.bin", L"a.txt", L"a.md", L"a.csv", L"a.svg", L"a.psd", L"a.exe"}) {
-        CHECK(kind_of(name, program) == DocumentKind::program);
+        CHECK(format_of(name, program) == &program_format);
     }
     for (const auto* name : {L"a.dat", L"a.cpp", L"a.exe", L"a.tga"}) {
-        CHECK(kind_of(name, "8BPS\0\1"s) == DocumentKind::image);
-        CHECK(kind_of(name, "qoif\0\0"s) == DocumentKind::image);
-        CHECK(kind_of(name, "DDS \x7C\0\0\0"s) == DocumentKind::image);
-        CHECK(kind_of(name, "\0\0\2 pixels TRUEVISION-XFILE.\0"s) == DocumentKind::image);
+        CHECK(format_of(name, "8BPS\0\1"s) == &image_format);
+        CHECK(format_of(name, "qoif\0\0"s) == &image_format);
+        CHECK(format_of(name, "DDS \x7C\0\0\0"s) == &image_format);
+        CHECK(format_of(name, "\0\0\2 pixels TRUEVISION-XFILE.\0"s) == &image_format);
     }
-    CHECK(kind_of(L"a.dat", "MZ is how this text starts") == DocumentKind::source);
-    CHECK(kind_of(L"a.txt", "DDS is a format") == DocumentKind::source);
-    CHECK(kind_of(L"a.md", "8BPS and qoif are signatures") == DocumentKind::markdown);
-    CHECK(kind_of(L"a.dat", "MZ\0\1\2\3"s) == DocumentKind::source);  // not a whole header
-    CHECK(kind_of(L"a.dat", "\0\1\2\3"s) == DocumentKind::source);
-    CHECK(kind_of(L"a.dat", "") == DocumentKind::source);
-    CHECK(kind_of(L"a.exe", "plain text") == DocumentKind::program);  // make_preview() shows the bytes
+    CHECK(format_of(L"a.dat", "MZ is how this text starts") == &source_format);
+    CHECK(format_of(L"a.txt", "DDS is a format") == &source_format);
+    CHECK(format_of(L"a.md", "8BPS and qoif are signatures") == &markdown_format);
+    CHECK(format_of(L"a.dat", "MZ\0\1\2\3"s) == &source_format);  // not a whole header
+    CHECK(format_of(L"a.dat", "\0\1\2\3"s) == &source_format);
+    CHECK(format_of(L"a.dat", "") == &source_format);
+    CHECK(format_of(L"a.exe", "plain text") == &program_format);  // make_preview() shows the bytes
 }
 
 // Damage must neither break the reader nor make it slow.

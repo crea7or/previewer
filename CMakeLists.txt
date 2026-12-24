@@ -49,7 +49,6 @@ endif()
 
 # --- previewer -------------------------------------------------------------
 add_library(previewer_core STATIC
-    src/core/file_type.cpp
     src/core/graphics.cpp
     src/core/outline_panel.cpp
     src/core/preview_window.cpp
@@ -59,11 +58,20 @@ add_library(previewer_core STATIC
     src/core/text_decode.cpp
     src/core/text_search.cpp
     src/core/theme.cpp
+    src/formats/formats.cpp
+    src/formats/image_format.cpp
+    src/formats/markdown_format.cpp
+    src/formats/open_content.cpp
+    src/formats/program_format.cpp
+    src/formats/source_format.cpp
+    src/formats/svg_format.cpp
+    src/formats/table_format.cpp
     src/highlight/clike_lexer.cpp
     src/highlight/css_color.cpp
     src/highlight/css_lexer.cpp
     src/highlight/data_lexers.cpp
     src/highlight/html_lexer.cpp
+    src/highlight/language.cpp
     src/highlight/lexer.cpp
     src/highlight/markdown_lexer.cpp
     src/highlight/outline.cpp
@@ -82,8 +90,7 @@ add_library(previewer_core STATIC
     src/views/table_document.cpp
     src/views/table_view.cpp
     src/views/text_view.cpp
-    src/views/thumbnail.cpp
-    src/views/view_factory.cpp)
+    src/views/thumbnail.cpp)
 target_include_directories(previewer_core PUBLIC src)
 target_link_libraries(previewer_core
     PUBLIC previewer_options

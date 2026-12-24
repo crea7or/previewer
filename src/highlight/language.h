@@ -1,15 +1,12 @@
 #pragma once
-// Maps file extensions and Markdown fence names to document kinds and languages.
+// The languages with highlighting, and the files and Markdown fences that use them.
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <string_view>
 
 namespace previewer {
-
-enum class DocumentKind : std::uint8_t { source, markdown, svg, table, image, program };
 
 enum class Language : std::uint8_t {
     plain,
@@ -39,19 +36,20 @@ enum class Language : std::uint8_t {
 };
 inline constexpr std::size_t language_count = static_cast<std::size_t>(Language::markdown) + 1;
 
-struct FileType {
-    std::wstring_view extension;  // lower case, with the dot
-    DocumentKind kind = DocumentKind::source;
+// An extension with its dot, in lower case, or the whole name of a file.
+struct FileName {
+    std::wstring_view name;
     Language language = Language::plain;
+
+    [[nodiscard]] constexpr bool is_extension() const noexcept { return name.starts_with(L'.'); }
 };
 
-// Every extension the previewer registers for.
-[[nodiscard]] std::span<const FileType> supported_file_types() noexcept;
-
-// Looks up a type by file name or path; case does not matter.
-[[nodiscard]] std::optional<FileType> find_file_type(std::wstring_view file_name) noexcept;
+// Files that are shown as source code or plain text.
+[[nodiscard]] std::span<const FileName> source_file_names() noexcept;
 
 // Language for a Markdown code fence such as "cpp" or "ts"; plain if unknown.
 [[nodiscard]] Language language_from_fence(std::wstring_view name) noexcept;
+
+[[nodiscard]] bool equals_ignore_case(std::wstring_view a, std::wstring_view b) noexcept;  // ASCII letters only
 
 }  // namespace previewer

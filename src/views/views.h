@@ -1,9 +1,9 @@
 #pragma once
-// Creates the view for a document.
+// Creates the views of all kinds. Which one a file gets is decided in formats/.
 
 #include "core/document_view.h"
-#include "core/file_type.h"
 #include "core/graphics.h"
+#include "highlight/language.h"
 #include "views/program_file.h"
 
 #include <cstddef>
@@ -16,20 +16,6 @@
 namespace previewer {
 
 struct MarkdownDocument;
-
-// Largest input read for a format, in bytes.
-[[nodiscard]] std::size_t size_limit(DocumentKind kind) noexcept;
-
-// The type to show the file as. Differs from `type` if the bytes are not text but have the signature of
-// a program or an image, so that the bytes themselves are shown only if there is nothing better.
-[[nodiscard]] FileType recognize_type(const FileType& type, std::span<const std::byte> bytes);
-
-// `truncated` says the file was longer than size_limit(). There is always a view:
-// content that cannot be shown gives one with an explanation. Of a program `bytes` may be only the
-// beginning, if `program` has what was read from the whole file.
-[[nodiscard]] Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool truncated,
-                                   std::shared_ptr<Graphics> graphics,
-                                   const std::optional<ProgramFile>& program = std::nullopt);
 
 [[nodiscard]] std::unique_ptr<DocumentView> make_message_view(std::wstring message,
                                                               std::shared_ptr<Graphics> graphics);

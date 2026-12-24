@@ -2,9 +2,9 @@
 // registering anything. Shows a file in a window or saves the result as a PNG.
 
 #include "core/error.h"
-#include "core/file_type.h"
 #include "core/preview_window.h"
 #include "core/settings.h"
+#include "formats/format.h"
 #include "shell/class_ids.h"
 #include "views/thumbnail.h"
 
@@ -143,7 +143,7 @@ void open_file(IUnknown& handler, const std::filesystem::path& file)
         throw HResultError{HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION)};
     }
     ComPtr<IPreviewHandler> handler;
-    check(load_factory(class_for(type->kind).id)->CreateInstance(nullptr, IID_PPV_ARGS(&handler)));
+    check(load_factory(class_for(*type->format).id)->CreateInstance(nullptr, IID_PPV_ARGS(&handler)));
     open_file(*handler.Get(), file);
     return handler;
 }

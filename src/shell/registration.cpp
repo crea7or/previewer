@@ -4,7 +4,7 @@
 #include "shell/registration.h"
 
 #include "core/error.h"
-#include "core/file_type.h"
+#include "formats/format.h"
 #include "shell/class_ids.h"
 
 #include <shlobj.h>
@@ -31,9 +31,22 @@ constexpr wchar_t previous_value[] = L"PreviewerReplaced";
 constexpr std::array<std::wstring_view, 2> script_classes{L"batfile", L"cmdfile"};
 
 // Windows shows these as rendered pages, which is more useful than their source.
-[[nodiscard]] bool is_left_to_windows(const FileType& type) noexcept
+[[nodiscard]] bool is_left_to_windows(std::wstring_view extension) noexcept
 {
-    return type.extension == L".html" || type.extension == L".htm";
+    return extension == L".html" || extension == L".htm";
+}
+
+// Calls `action(format, extension)` for all that are supported.
+template <typename Action>
+void for_each_extension(Action action)
+{
+    for (const Format* const format : all_formats()) {
+        for (const FileName& file : format->file_names) {
+            if (file.is_extension()) {
+                action(*format, file.name);
+            }
+        }
+    }
 }
 
 struct KeyCloser {
@@ -183,28 +196,28 @@ void register_handlers(const std::wstring& dll_path)
         register_handler(handler, dll_path);
     }
     static_cast<void>(register_class(thumbnail_class_text, thumbnail_class_name, dll_path));
-    for (const FileType& type : supported_file_types()) {
-        if (is_left_to_windows(type)) {
-            unregister_type(type.extension, preview_handler_category);  // earlier versions took it
+    for_each_extension([](const Format& format, std::wstring_view extension) {
+        if (is_left_to_windows(extension)) {
+            unregister_type(extension, preview_handler_category);  // earlier versions took it
         } else {
-            register_type(type.extension, preview_handler_category, class_for(type.kind).id_text);
+            register_type(extension, preview_handler_category, class_for(format).id_text);
         }
-        if (has_thumbnail(type.kind)) {
-            register_type(type.extension, thumbnail_category, thumbnail_class_text);
+        if (format.thumbnail) {
+            register_type(extension, thumbnail_category, thumbnail_class_text);
         }
-    }
+    });
     for (const std::wstring_view name : script_classes) {
-        register_type(name, preview_handler_category, class_for(DocumentKind::source).id_text);
+        register_type(name, preview_handler_category, class_for(source_format).id_text);
     }
     notify_shell();
 }
 
 void unregister_handlers()
 {
-    for (const FileType& type : supported_file_types()) {
-        unregister_type(type.extension, preview_handler_category);
-        unregister_type(type.extension, thumbnail_category);
-    }
+    for_each_extension([](const Format&, std::wstring_view extension) {
+        unregister_type(extension, preview_handler_category);
+        unregister_type(extension, thumbnail_category);
+    });
     for (const std::wstring_view name : script_classes) {
         unregister_type(name, preview_handler_category);
     }

@@ -4,7 +4,7 @@
 // This is not a parser. It reads the code between comments and strings and knows how
 // definitions usually look, so unusual code can lead to a missing or extra entry.
 
-#include "core/file_type.h"
+#include "highlight/language.h"
 
 #include <cstddef>
 #include <string>

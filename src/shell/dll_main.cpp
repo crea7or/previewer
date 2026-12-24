@@ -23,7 +23,7 @@ using Creator = HRESULT (*)(const HandlerClass* handler_class, REFIID id, void**
 
 HRESULT create_handler(const HandlerClass* handler_class, REFIID id, void** object) noexcept
 {
-    if (handler_class->fallback.kind != DocumentKind::svg) {
+    if (handler_class->fallback.format->needs_fonts) {
         Graphics::preload_fonts();  // while the host prepares the file
     }
     const auto handler = Microsoft::WRL::Make<PreviewHandler>(*handler_class);

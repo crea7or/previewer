@@ -1,10 +1,9 @@
 #include "shell/thumbnail_provider.h"
 
 #include "core/error.h"
-#include "core/file_type.h"
 #include "core/stream_reader.h"
+#include "formats/format.h"
 #include "views/thumbnail.h"
-#include "views/views.h"
 
 #include <algorithm>
 
@@ -38,7 +37,7 @@ IFACEMETHODIMP ThumbnailProvider::GetThumbnail(UINT side, HBITMAP* bitmap, WTS_A
         return E_UNEXPECTED;
     }
     return guarded([&] {
-        const auto content = read_stream(*stream_.Get(), std::min(size_limit(DocumentKind::image), max_image_bytes));
+        const auto content = read_stream(*stream_.Get(), std::min(image_format.max_bytes, max_image_bytes));
         if (content.truncated) {
             throw HResultError{HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE)};
         }
@@ -46,8 +45,8 @@ IFACEMETHODIMP ThumbnailProvider::GetThumbnail(UINT side, HBITMAP* bitmap, WTS_A
         // Without a name: images never begin with the "<" or the byte order mark of an SVG file.
         const bool looks_like_svg = !content.bytes.empty() && (content.bytes.front() == std::byte{'<'} ||
                                                                content.bytes.front() >= std::byte{0xEF});
-        const bool is_svg = type ? type->kind == DocumentKind::svg : looks_like_svg;
-        if (is_svg && content.bytes.size() > size_limit(DocumentKind::svg)) {
+        const bool is_svg = type ? type->format == &svg_format : looks_like_svg;
+        if (is_svg && content.bytes.size() > svg_format.max_bytes) {
             throw HResultError{HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE)};
         }
         *bitmap = make_thumbnail(content.bytes, is_svg ? PictureKind::svg : PictureKind::image, side).release();
