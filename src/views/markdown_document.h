@@ -4,7 +4,9 @@
 #include "core/theme.h"
 #include "highlight/lexer.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <limits>
 #include <optional>
 #include <string>
@@ -88,6 +90,15 @@ struct MarkdownDocument {
     std::vector<Anchor> anchors;       // headings, for "#name" links
 };
 
+// Small files can describe huge documents: short table rows are filled up with empty cells.
+class MarkdownTooLarge final : public std::exception {
+public:
+    static constexpr std::size_t max_pieces = 500'000;  // blocks and table cells
+
+    [[nodiscard]] const char* what() const noexcept override { return "too many blocks"; }
+};
+
+// Throws MarkdownTooLarge.
 [[nodiscard]] MarkdownDocument parse_markdown(std::wstring_view text);
 
 }  // namespace previewer

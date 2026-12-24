@@ -715,7 +715,11 @@ private:
 
 std::unique_ptr<DocumentView> make_markdown_view(std::wstring text, std::shared_ptr<Graphics> graphics)
 {
-    return make_document_view(parse_markdown(text), std::move(graphics));
+    try {
+        return make_document_view(parse_markdown(text), std::move(graphics));
+    } catch (const MarkdownTooLarge&) {
+        return nullptr;
+    }
 }
 
 std::unique_ptr<DocumentView> make_document_view(MarkdownDocument document, std::shared_ptr<Graphics> graphics)

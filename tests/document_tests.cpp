@@ -107,6 +107,31 @@ void test_markdown()
     CHECK(parse_markdown(std::wstring(5000, L'>') + L"x").blocks.size() == 1);
 }
 
+// A few bytes per row must not become millions of cells.
+void test_large_markdown()
+{
+    const auto table = [](int rows) {
+        std::string text = "|";
+        for (int i = 0; i < 32; ++i) {
+            text += "a|";
+        }
+        text += "\n|";
+        for (int i = 0; i < 32; ++i) {
+            text += "-|";
+        }
+        text += '\n';
+        for (int i = 0; i < rows; ++i) {
+            text += "x\n";
+        }
+        return text;
+    };
+    CHECK(preview_of(L"a.md", table(1000)).make_source != nullptr);
+    const std::string large = table(200'000);
+    const Preview source = preview_of(L"a.md", large);
+    CHECK(source.view && !source.make_source);  // the source itself
+    CHECK(source.view->text().size() == large.size());
+}
+
 void test_markdown_autolinks()
 {
     const MarkdownDocument document = parse_markdown(L"See https://example.com/a. Or http://localhost:80/b!\n");
@@ -202,6 +227,7 @@ void run_document_tests()
 {
     test_file_types();
     test_markdown();
+    test_large_markdown();
     test_markdown_autolinks();
     test_tables();
     test_json_format();

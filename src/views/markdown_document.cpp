@@ -233,6 +233,7 @@ private:
         }
         case MD_BLOCK_TH:
         case MD_BLOCK_TD: {
+            count_piece();
             RichText cell;
             const auto align = static_cast<const MD_BLOCK_TD_DETAIL*>(detail)->align;
             cell.alignment = align == MD_ALIGN_CENTER  ? Alignment::center
@@ -366,8 +367,16 @@ private:
     [[nodiscard]] float indent() const noexcept { return indents_.empty() ? 0.0F : indents_.back(); }
     void push_indent(float step) { indents_.push_back(std::min(indent() + step, max_indent)); }
 
+    void count_piece()
+    {
+        if (++pieces_ > MarkdownTooLarge::max_pieces) {
+            throw MarkdownTooLarge{};
+        }
+    }
+
     Block& add_block(BlockKind kind, float space_before)
     {
+        count_piece();
         close_text();
         Block block;
         block.kind = kind;
@@ -563,6 +572,7 @@ private:
     }
 
     MarkdownDocument document_;
+    std::size_t pieces_ = 0;
     std::exception_ptr error_;
 
     std::vector<List> lists_;

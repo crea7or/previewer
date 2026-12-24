@@ -29,6 +29,7 @@ struct MarkdownDocument;
 [[nodiscard]] std::unique_ptr<DocumentView> make_hex_view(std::span<const std::byte> bytes, bool truncated,
                                                           std::shared_ptr<Graphics> graphics);
 
+// Returns null if the document would be too large.
 [[nodiscard]] std::unique_ptr<DocumentView> make_markdown_view(std::wstring text, std::shared_ptr<Graphics> graphics);
 
 [[nodiscard]] std::unique_ptr<DocumentView> make_document_view(MarkdownDocument document,
