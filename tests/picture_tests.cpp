@@ -218,6 +218,8 @@ void test_svg_guard()
     CHECK(!is_svg_safe_to_render(nested(6, "<use title='>' xlink:href = \" #a", "\"/>")));
     CHECK(!is_svg_safe_to_render(nested(6, "<rect fill='url(#a", ")'/>")));
     CHECK(!is_svg_safe_to_render(nested(6, "<use href='&#35;a", "'/>")));
+    CHECK(!is_svg_safe_to_render("<svg id='a'><rect style='mask: url(#a)'/></svg>"));
+    CHECK(is_svg_safe_to_render("<svg id='a'><rect data-note='url(#a)' title='url(#a)'/></svg>"));
 }
 
 using Pixels = std::vector<std::uint32_t>;  // premultiplied ARGB
@@ -241,6 +243,13 @@ void test_images()
                             std::string(7, '\0') + "\1";
     CHECK(pixels_of(qoi) == (Pixels{0xFF102030, 0xFF102030, 0xFF0F2031, 0x80808080, 0x80808080, 0x80808080}));
     CHECK(pixels_of(qoi.substr(0, 20)).empty());
+    for (const std::string& pixel : {"\xFE\x10\x20\x30"s, "\xFF\x10\x20\x30\x40"s, "\x80\x40"s}) {
+        const std::string one = "qoif\0\0\0\1\0\0\0\1\4\0"s + pixel;
+        CHECK(pixels_of(one).size() == 1);
+        for (std::size_t missing = 1; missing <= pixel.size(); ++missing) {
+            CHECK(pixels_of(one.substr(0, one.size() - missing)).empty());
+        }
+    }
     CHECK(pixels_of("qoif\0\1\0\0\0\1\0\0\4\0\xC0"s).empty());  // 65536 pixels a side in one byte
 
     // TGA: stored from the bottom, plain and packed.
@@ -259,6 +268,32 @@ void test_images()
     // DDS: channels as bits, and one block of BC1 that is larger than the image.
     CHECK(pixels_of(dds_file(1, 2, little(0x40) + little(0) + little(16) + little(0xF800) + little(0x7E0) + little(0x1F) + little(0),
                              little(0xF800, 2) + little(0x1F, 2))) == (Pixels{0xFFFF0000, 0xFF0000FF}));
+    // Rows with padding. A pitch that cannot be true is ignored.
+    const std::string rgb = little(0x40) + little(0) + little(24) + little(0xFF0000) + little(0xFF00) + little(0xFF) + little(0);
+    const auto with_pitch = [](std::string file, std::uint32_t pitch) {
+        return file.replace(8, 4, little(8)).replace(20, 4, little(pitch));
+    };
+    const Pixels two{0xFF030201, 0xFF060504};
+    CHECK(pixels_of(with_pitch(dds_file(1, 2, rgb, "\1\2\3\0\4\5\6\0"s), 4)) == two);
+    CHECK(pixels_of(with_pitch(dds_file(1, 2, rgb, "\1\2\3\0\4\5\6"s), 4)) == two);
+    for (const std::uint32_t wrong : {0U, 1U, 24U, 1'000'000U, 0xFFFFFFFFU}) {
+        CHECK(pixels_of(with_pitch(dds_file(1, 2, rgb, "\1\2\3\4\5\6"), wrong)) == two);
+    }
+    CHECK(pixels_of(dds_file(1, 2, rgb, "\1\2\3\4\5\6" + std::string(300, '\7'))) == two);
+
+    // The same half transparent red, stored with and without the alpha in the colour.
+    const std::string half(8, '\x88');
+    const auto dxt = [&half](const std::string& code, std::uint32_t red) {
+        return pixels_of(dds_file(1, 1, little(4) + code + std::string(20, '\0'), half + little(red << 11U, 2) + little(0, 2) + little(0)));
+    };
+    CHECK(dxt("DXT3", 31) == (Pixels{0x88880000}));
+    CHECK(dxt("DXT2", 16) == (Pixels{0x88840000}));
+    const auto dx10 = [](std::uint32_t alpha_mode) {
+        return pixels_of(dds_file(1, 1, little(4) + "DX10" + std::string(20, '\0'),
+                                  little(28) + little(3) + little(0) + little(1) + little(alpha_mode) + little(0x80000080)));
+    };
+    CHECK(dx10(0) == (Pixels{0x80400000}) && dx10(2) == (Pixels{0x80800000}) && dx10(3) == (Pixels{0xFF800000}));
+
     const std::string bc1 = little(4) + "DXT1" + std::string(20, '\0');
     CHECK(pixels_of(dds_file(3, 1, bc1, little(0xF800, 2) + little(0x1F, 2) + little(4))) ==
           (Pixels{0xFFFF0000, 0xFF0000FF, 0xFFFF0000}));
@@ -332,6 +367,17 @@ void test_thumbnails()
     CHECK(tiny.pixels == (Pixels{0xFF0000FF, 0xFF0000FF}));
     const Result wide = draw(blue + "\xE8\3\1\0\x18\0"s + std::string(3000, '\x40'), 100);
     CHECK(wide.width == 100 && wide.height == 1);
+    CHECK(wide.pixels == Pixels(100, 0xFF404040));
+    const Result high = draw(blue + "\1\0\xE8\3\x18\0"s + std::string(3000, '\x40'), 100);
+    CHECK(high.width == 1 && high.height == 100 && high.pixels == Pixels(100, 0xFF404040));
+
+    // Without a name the first character alone does not tell enough.
+    const std::string red = "<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'><rect width='2' height='2' fill='red'/></svg>";
+    for (const std::string& before : {"\n"s, " \r\n\t"s, "\xEF\xBB\xBF\n"s}) {
+        CHECK(draw(before + red, 2).pixels == Pixels(4, 0xFFFF0000));
+    }
+    const Result named = draw("<\0\2\0\0\0\0\0\0\0\0\0\1\0\1\0\x18\0"s + std::string(60, 'n') + "\1\2\3", 64);
+    CHECK(named.pixels == (Pixels{0xFF030201}));
 
     CHECK(FAILED(draw("no image at all", 64).status));
     CHECK(FAILED(draw("", 64).status));

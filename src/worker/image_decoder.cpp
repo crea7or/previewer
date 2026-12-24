@@ -178,6 +178,9 @@ private:
             } else {
                 color = seen[value];
             }
+            if (!reader.ok()) {
+                return {};
+            }
             seen[(color.r * 3U + color.g * 5U + color.b * 7U + color.a * 11U) % 64U] = color;
         }
         pixel = premultiplied(color);
@@ -506,10 +509,14 @@ public:
 
     [[nodiscard]] RasterImage run()
     {
-        reader_.take(12);  // signature, header size, flags
+        reader_.take(8);  // signature, header size
+        const std::uint32_t header_flags = reader_.u32_le();
         const std::uint32_t height = reader_.u32_le();
         const std::uint32_t width = reader_.u32_le();
-        reader_.take(60);
+        const std::uint32_t pitch = reader_.u32_le();
+        constexpr std::uint32_t pitch_flag = 8;
+        pitch_ = (header_flags & pitch_flag) != 0 ? pitch : 0;
+        reader_.take(56);
         const std::uint32_t flags = reader_.u32_le();
         const std::uint32_t code = reader_.u32_le();
         Masks masks;
@@ -537,6 +544,7 @@ public:
     }
 
 private:
+    enum class Alpha { straight, premultiplied, opaque };
     enum class Block { bc1, bc2, bc3, bc4, bc4_signed, bc5, bc5_signed, bc6, bc6_signed, bc7, half4, float4, unorm4 };
     struct Masks {
         std::uint32_t bits = 0;
@@ -548,8 +556,21 @@ private:
     };
     using Tile = std::array<Color, 16>;
 
-    [[nodiscard]] static std::optional<Format> format_from_code(std::uint32_t code) noexcept
+    [[nodiscard]] std::uint32_t to_pixel(Color color) const noexcept
     {
+        switch (alpha_) {
+        case Alpha::premultiplied:
+            return pack(std::min(color.r, color.a), std::min(color.g, color.a), std::min(color.b, color.a), color.a);
+        case Alpha::opaque: return pack(color.r, color.g, color.b, 255U);
+        default: return premultiplied(color);
+        }
+    }
+
+    [[nodiscard]] std::optional<Format> format_from_code(std::uint32_t code) noexcept
+    {
+        if (code == four_cc("DXT2") || code == four_cc("DXT4")) {
+            alpha_ = Alpha::premultiplied;
+        }
         switch (code) {
         case four_cc("DXT1"): return Format{Block::bc1, {}};
         case four_cc("DXT2"):
@@ -572,7 +593,9 @@ private:
     [[nodiscard]] std::optional<Format> format_from_header() noexcept
     {
         const std::uint32_t format = reader_.u32_le();  // DXGI_FORMAT
-        reader_.take(16);
+        reader_.take(12);
+        const std::uint32_t alpha_mode = reader_.u32_le() & 7U;
+        alpha_ = alpha_mode == 2 ? Alpha::premultiplied : alpha_mode == 3 ? Alpha::opaque : Alpha::straight;
         const auto uses = [](std::uint32_t bits, std::uint32_t r, std::uint32_t g, std::uint32_t b, std::uint32_t a) {
             return Format{std::nullopt, Masks{bits, {r, g, b, a}}};
         };
@@ -634,6 +657,15 @@ private:
         }
     }
 
+    // Bytes from one row to the next. Many programs write nonsense in the header, so only padding is accepted.
+    [[nodiscard]] std::size_t row_pitch(std::size_t row_bytes, std::size_t height) const noexcept
+    {
+        constexpr std::size_t most_padding = 255;
+        const bool is_padded = pitch_ > row_bytes && pitch_ - row_bytes <= most_padding &&
+                               reader_.rest().size() >= pitch_ * (height - 1) + row_bytes;
+        return is_padded ? pitch_ : row_bytes;
+    }
+
     // Each channel is some of the bits of a pixel.
     [[nodiscard]] RasterImage decode_masks(const Masks& format, std::uint32_t width, std::uint32_t height)
     {
@@ -642,8 +674,13 @@ private:
         }
         const std::size_t bytes = format.bits / 8U;
         RasterImage image = make_image(width, height, reader_.rest().size() / bytes);
-        const auto data = reader_.take(image.pixels.size() * bytes);
-        if (image.empty() || data.empty()) {
+        if (image.empty()) {
+            return {};
+        }
+        const std::size_t row_bytes = std::size_t{width} * bytes;
+        const std::size_t pitch = row_pitch(row_bytes, height);
+        const auto data = reader_.take(pitch * (height - 1) + row_bytes);
+        if (data.empty()) {
             return {};
         }
         const auto part = [](std::uint32_t value, std::uint32_t mask, std::uint8_t missing) {
@@ -656,9 +693,9 @@ private:
         };
         for (std::size_t i = 0; i < image.pixels.size(); ++i) {
             std::uint32_t value = 0;
-            std::memcpy(&value, data.data() + i * bytes, bytes);
-            image.pixels[i] = premultiplied(Color{part(value, format.masks[0], 0), part(value, format.masks[1], 0),
-                                                  part(value, format.masks[2], 0), part(value, format.masks[3], 255)});
+            std::memcpy(&value, data.data() + i / width * pitch + i % width * bytes, bytes);
+            image.pixels[i] = to_pixel(Color{part(value, format.masks[0], 0), part(value, format.masks[1], 0),
+                                             part(value, format.masks[2], 0), part(value, format.masks[3], 255)});
         }
         return image;
     }
@@ -686,7 +723,7 @@ private:
             }
             const auto convert = kind == Block::unorm4 ? &to_byte : &light_to_byte;
             image.pixels[i] =
-                premultiplied(Color{convert(parts[0]), convert(parts[1]), convert(parts[2]), to_byte(parts[3])});
+                to_pixel(Color{convert(parts[0]), convert(parts[1]), convert(parts[2]), to_byte(parts[3])});
         }
         return image;
     }
@@ -711,7 +748,7 @@ private:
                 // The last tiles can reach over the edges.
                 for (std::size_t y = 0; y < std::min<std::size_t>(4, height - row * 4U); ++y) {
                     for (std::size_t x = 0; x < std::min<std::size_t>(4, width - column * 4U); ++x) {
-                        image.pixels[(row * 4U + y) * width + column * 4U + x] = premultiplied(tile[y * 4U + x]);
+                        image.pixels[(row * 4U + y) * width + column * 4U + x] = to_pixel(tile[y * 4U + x]);
                     }
                 }
             }
@@ -774,6 +811,8 @@ private:
     }
 
     Reader reader_;
+    std::size_t pitch_ = 0;  // as the header says; 0 if it does not
+    Alpha alpha_ = Alpha::straight;
 };
 
 }  // namespace
