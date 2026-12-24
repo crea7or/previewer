@@ -52,6 +52,7 @@ pane and end `prevhost.exe` in Task Manager.
 | Shell, PowerShell, batch | `.sh` `.bash` `.zsh` `.ps1` `.psm1` `.psd1` `.bat` `.cmd` |
 | CMake | `CMakeLists.txt` `.cmake` |
 | Plain text | `.txt` `.text` `.log` |
+| Binary, as hexadecimal numbers | `.bin` `.dat`, and any of the above that is not text |
 
 `.html` and `.htm` are left to Windows, which shows the rendered page.
 
@@ -79,6 +80,7 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
   previewer the file's content, not its folder.
 - SVG: the CSS `font:` shorthand, filters and scripts are not supported. Drawings that need more than
   5 seconds or 768 MB show their source. Text in a drawing cannot be selected; press `S` for the source.
+- Of a binary file, the first megabyte is shown.
 - `.ts` is also a video format. Video files get a short notice instead of a preview.
 
 ## Build it yourself

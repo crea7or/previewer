@@ -426,6 +426,24 @@ void lex_ini_line(LineScanner scanner)
 
 }  // namespace
 
+// Zero bytes fade, the characters stand out.
+LexState lex_hex_dump(std::wstring_view text, LineRange line, LexState state, std::vector<Token>& tokens)
+{
+    constexpr std::size_t numbers = hex_line_bytes * 3 + 2;
+    if (line.end - line.begin <= numbers) {
+        return state;
+    }
+    LineScanner scanner{text, line, tokens};
+    for (std::size_t i = 0; i < hex_line_bytes; ++i) {
+        const std::size_t start = line.begin + i * 3 + (i >= hex_line_bytes / 2 ? 1U : 0U);
+        if (text.substr(start, 2) == L"00") {
+            scanner.emit(start, start + 2, comment);
+        }
+    }
+    scanner.emit(line.begin + numbers, line.end, string);
+    return state;
+}
+
 LexState lex_json(std::wstring_view text, LineRange line, LexState state, std::vector<Token>& tokens)
 {
     return JsonLexer{LineScanner{text, line, tokens}, state}.run();

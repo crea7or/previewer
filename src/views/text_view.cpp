@@ -7,7 +7,9 @@
 #include "views/views.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 namespace previewer {
@@ -227,8 +229,25 @@ private:
         }
         line_states_.push_back(LexState{});
 
-        const auto digits = std::to_wstring(line_count()).size();
+        const auto digits = line_name(line_count()).size();
         gutter_width_ = static_cast<float>(std::max<std::size_t>(digits, 3) + 2) * column_width_;
+    }
+
+    // A hex dump has the position of the first byte in place of a line number.
+    [[nodiscard]] std::wstring line_name(std::size_t line) const
+    {
+        if (language_ != Language::hex_dump) {
+            return std::to_wstring(line + 1);
+        }
+        std::array<wchar_t, 20> name{};
+        const int length = ::swprintf_s(name.data(), name.size(), L"%08zX", line * hex_line_bytes);
+        return std::wstring{name.data(), static_cast<std::size_t>(std::max(length, 0))};
+    }
+
+    [[nodiscard]] ThemeColor color_for(TokenKind kind) const noexcept
+    {
+        const bool is_zero = language_ == Language::hex_dump && kind == TokenKind::comment;
+        return is_zero ? ThemeColor::muted : color_of(kind);
     }
 
     [[nodiscard]] std::size_t line_count() const noexcept { return line_starts_.size() - 1; }
@@ -265,7 +284,7 @@ private:
         CachedRow cached;
         cached.text = graphics_->make_layout(std::wstring_view{text_}.substr(row.start, row.length), *format_.Get(),
                                              1.0e6F);
-        if (brushes_ && language_ != Language::plain) {
+        if (brushes_ && language_ != Language::plain && row.start <= content_size_) {
             const auto& tokens = tokens_of(row.line);
             const std::uint32_t row_end = row.start + row.length;
             auto token = std::ranges::upper_bound(tokens, row.start, {},
@@ -273,13 +292,13 @@ private:
             for (; token != tokens.end() && token->start < row_end; ++token) {
                 const std::uint32_t begin = std::max(token->start, row.start);
                 const std::uint32_t end = std::min(token->start + token->length, row_end);
-                check(cached.text->SetDrawingEffect((*brushes_)[color_of(token->kind)],
+                check(cached.text->SetDrawingEffect((*brushes_)[color_for(token->kind)],
                                                     DWRITE_TEXT_RANGE{begin - row.start, end - begin}));
             }
         }
-        if (row.start == line_starts_[row.line]) {
-            const auto number = std::to_wstring(row.line + 1);
-            cached.number = graphics_->make_layout(number, *number_format_.Get(), gutter_width_ - column_width_);
+        const bool is_note = row.start > content_size_;
+        if (row.start == line_starts_[row.line] && !is_note) {
+            cached.number = graphics_->make_layout(line_name(row.line), *number_format_.Get(), gutter_width_ - column_width_);
         }
         return cached;
     }

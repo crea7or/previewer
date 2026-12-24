@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,12 @@ namespace previewer {
 
 [[nodiscard]] std::unique_ptr<DocumentView> make_text_view(std::wstring text, Language language, bool truncated,
                                                            std::shared_ptr<Graphics> graphics);
+
+[[nodiscard]] std::wstring make_hex_dump(std::span<const std::byte> bytes);
+
+// For files that are not text.
+[[nodiscard]] std::unique_ptr<DocumentView> make_hex_view(std::span<const std::byte> bytes, bool truncated,
+                                                          std::shared_ptr<Graphics> graphics);
 
 [[nodiscard]] std::unique_ptr<DocumentView> make_markdown_view(std::wstring text, std::shared_ptr<Graphics> graphics);
 

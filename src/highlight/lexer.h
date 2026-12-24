@@ -43,6 +43,8 @@ struct LexState {
     friend bool operator==(const LexState&, const LexState&) = default;
 };
 
+inline constexpr std::size_t hex_line_bytes = 16;  // on each line of a hex dump
+
 struct LineRange {
     std::size_t begin = 0;
     std::size_t end = 0;  // without the line break

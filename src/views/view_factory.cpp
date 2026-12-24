@@ -41,7 +41,7 @@ Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool tr
     }
     auto text = decode_text(bytes);
     if (!text) {
-        return message(L"This file is not text and cannot be previewed.");
+        return Preview{.view = make_hex_view(bytes, truncated, std::move(graphics))};
     }
     if (text->empty()) {
         return message(L"This file is empty.");

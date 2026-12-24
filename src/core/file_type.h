@@ -34,6 +34,7 @@ enum class Language : std::uint8_t {
     powershell,
     batch,
     cmake,
+    hex_dump,  // what make_hex_dump() writes
     markdown,
 };
 inline constexpr std::size_t language_count = static_cast<std::size_t>(Language::markdown) + 1;

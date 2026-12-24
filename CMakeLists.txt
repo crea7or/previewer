@@ -64,6 +64,7 @@ add_library(previewer_core STATIC
     src/highlight/lexer.cpp
     src/highlight/markdown_lexer.cpp
     src/highlight/script_lexers.cpp
+    src/views/hex_view.cpp
     src/views/highlights.cpp
     src/views/image.cpp
     src/views/json_format.cpp

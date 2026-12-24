@@ -652,6 +652,16 @@ void test_json_format()
     CHECK(!format_json(std::wstring(1'000'000, L'[')));  // would need terabytes
 }
 
+void test_hex_dump()
+{
+    CHECK(make_hex_dump({}).empty());
+    const std::wstring dump = make_hex_dump(bytes_of("\x7F" "ELF\0abcdefghijkl\xFF"s));
+    CHECK(dump == L"7F 45 4C 46 00 61 62 63  64 65 66 67 68 69 6A 6B  .ELF.abcdefghijk\n"s
+                  L"6C FF" + std::wstring(45, L' ') + L"l.");
+    CHECK(has(Language::hex_dump, dump, L"00", TokenKind::comment));
+    CHECK(has(Language::hex_dump, dump, L".ELF.abcdefghijk", TokenKind::string));
+}
+
 void test_search()
 {
     using Matches = std::vector<std::uint32_t>;
@@ -867,6 +877,10 @@ void test_source_view(PreviewWindow& window)
     CHECK(press(window, 'S'));
     press(window, 'A', VK_CONTROL);
     CHECK(window.selected_text().starts_with(L"[{\"a\":\"xx"));
+    window.show(preview_of(L"a.bin", "MZ\0\1\2\3\4\5\6"s));
+    press(window, 'A', VK_CONTROL);
+    CHECK(window.selected_text().starts_with(L"4D 5A 00 01 02 03 04 05  06 "));
+    CHECK(!press(window, 'S'));
     window.show(preview_of(L"a.c", "int a;"));
     CHECK(!press(window, 'S'));
 }
@@ -1085,6 +1099,7 @@ int main()
     test_registration();
     test_tables();
     test_json_format();
+    test_hex_dump();
     test_search();
     test_window();
     test_random_input();
