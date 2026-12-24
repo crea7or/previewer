@@ -1,7 +1,8 @@
 # Architecture
 
 How Previewer is built and where to change it. What it does is in [README.md](README.md), the rules for
-changes are in [AGENTS.md](AGENTS.md).
+changes are in [AGENTS.md](AGENTS.md). [docs/architecture-spec.md](docs/architecture-spec.md) describes each part, its
+interface and its dependencies.
 
 ## Programs
 

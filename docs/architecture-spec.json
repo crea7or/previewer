@@ -1,0 +1,587 @@
+{
+  "documents": [
+    {
+      "category_code": "specification",
+      "client_ref": "document:SPEC-699",
+      "description": "This document describes the software parts of Previewer, their interfaces, and their dependencies. [[SWFN-154]] and [[SPEC-690]] contain the requirements.\n\nThe product has two programs. Windows loads `previewer.dll` in a host process with low rights. The DLL starts `previewer_svg.exe` for each picture. The repository contains a short version of this document in `ARCHITECTURE.md`.",
+      "nodes": [
+        {
+          "client_ref": "node:SPEC-699:26314",
+          "description": "The DLL has five layers. Each layer uses only the layers below it.\n\n| Layer | Content |\n| --- | --- |\n| `shell` | COM classes, registration, thumbnails |\n| `formats` | Description of each format, selection of the format |\n| `views` | Views for text, documents, tables, pictures, and bytes |\n| `core` | Window, pages, commands, search, drawing, file reading |\n| `highlight` | Languages, lexers, outlines, brackets |\n\nThe `worker` folder is a separate program. The DLL and the worker share only `worker/picture_channel.h`.",
+          "node_kind": "section",
+          "parent_client_ref": null,
+          "section_stable_id": "SPEC-699-SEC-1",
+          "source_metadata": {},
+          "title": "Layers"
+        },
+        {
+          "client_ref": "node:SPEC-699:26315",
+          "description": "1. Windows creates the COM class for the file type and supplies a stream.\n2. Previewer selects the format from the file name.\n3. Each binary format examines the content. If one recognizes a file that is not text, Previewer uses that format.\n4. The format reads the necessary data from the stream and returns a function that makes the view.\n5. The window calls this function immediately, or when the fonts are loaded.\n6. The window does the layout in short steps and draws the view.\n\nPreviewer uses the stream only in steps 2 to 4. During a stream call, Windows can call Previewer and close the preview.",
+          "node_kind": "section",
+          "parent_client_ref": null,
+          "section_stable_id": "SPEC-699-SEC-2",
+          "source_metadata": {},
+          "title": "Preview sequence"
+        },
+        {
+          "client_ref": "node:SPEC-699:26316",
+          "node_kind": "section",
+          "parent_client_ref": null,
+          "section_stable_id": "SPEC-699-SEC-3",
+          "source_metadata": {},
+          "title": "Windows integration"
+        },
+        {
+          "client_ref": "node:SPEC-699:26323",
+          "item_client_ref": "item:SWCOMP-51",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26316",
+          "title": "Preview handler module"
+        },
+        {
+          "client_ref": "node:SPEC-699:26324",
+          "item_client_ref": "item:SWINT-2",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26316",
+          "title": "Windows preview interfaces"
+        },
+        {
+          "client_ref": "node:SPEC-699:26325",
+          "item_client_ref": "item:SWCOMP-52",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26316",
+          "title": "Registration module"
+        },
+        {
+          "client_ref": "node:SPEC-699:26326",
+          "item_client_ref": "item:SWCOMP-53",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26316",
+          "title": "Thumbnail module"
+        },
+        {
+          "client_ref": "node:SPEC-699:26317",
+          "node_kind": "section",
+          "parent_client_ref": null,
+          "section_stable_id": "SPEC-699-SEC-4",
+          "source_metadata": {},
+          "title": "Formats"
+        },
+        {
+          "client_ref": "node:SPEC-699:26327",
+          "item_client_ref": "item:SWCOMP-54",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26317",
+          "title": "Format list"
+        },
+        {
+          "client_ref": "node:SPEC-699:26328",
+          "item_client_ref": "item:SWINT-3",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26317",
+          "title": "Format description"
+        },
+        {
+          "client_ref": "node:SPEC-699:26318",
+          "node_kind": "section",
+          "parent_client_ref": null,
+          "section_stable_id": "SPEC-699-SEC-5",
+          "source_metadata": {},
+          "title": "Views"
+        },
+        {
+          "client_ref": "node:SPEC-699:26329",
+          "item_client_ref": "item:SWCOMP-55",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26318",
+          "title": "Document views"
+        },
+        {
+          "client_ref": "node:SPEC-699:26330",
+          "item_client_ref": "item:SWCOMP-56",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26318",
+          "title": "Picture process control"
+        },
+        {
+          "client_ref": "node:SPEC-699:26319",
+          "node_kind": "section",
+          "parent_client_ref": null,
+          "section_stable_id": "SPEC-699-SEC-6",
+          "source_metadata": {},
+          "title": "Core"
+        },
+        {
+          "client_ref": "node:SPEC-699:26331",
+          "item_client_ref": "item:SWCOMP-57",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26319",
+          "title": "Window module"
+        },
+        {
+          "client_ref": "node:SPEC-699:26332",
+          "item_client_ref": "item:SWINT-4",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26319",
+          "title": "Document view interface"
+        },
+        {
+          "client_ref": "node:SPEC-699:26333",
+          "item_client_ref": "item:SWCOMP-58",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26319",
+          "title": "Page"
+        },
+        {
+          "client_ref": "node:SPEC-699:26334",
+          "item_client_ref": "item:SWCOMP-59",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26319",
+          "title": "Command list"
+        },
+        {
+          "client_ref": "node:SPEC-699:26335",
+          "item_client_ref": "item:SWCOMP-60",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26319",
+          "title": "Search module"
+        },
+        {
+          "client_ref": "node:SPEC-699:26336",
+          "item_client_ref": "item:SWCOMP-61",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26319",
+          "title": "File reading"
+        },
+        {
+          "client_ref": "node:SPEC-699:26337",
+          "item_client_ref": "item:SWINT-5",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26319",
+          "title": "Byte source interface"
+        },
+        {
+          "client_ref": "node:SPEC-699:26338",
+          "item_client_ref": "item:SWCOMP-62",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26319",
+          "title": "Graphics module"
+        },
+        {
+          "client_ref": "node:SPEC-699:26320",
+          "node_kind": "section",
+          "parent_client_ref": null,
+          "section_stable_id": "SPEC-699-SEC-7",
+          "source_metadata": {},
+          "title": "Languages"
+        },
+        {
+          "client_ref": "node:SPEC-699:26339",
+          "item_client_ref": "item:SWCOMP-63",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26320",
+          "title": "Language module"
+        },
+        {
+          "client_ref": "node:SPEC-699:26321",
+          "node_kind": "section",
+          "parent_client_ref": null,
+          "section_stable_id": "SPEC-699-SEC-8",
+          "source_metadata": {},
+          "title": "Picture worker"
+        },
+        {
+          "client_ref": "node:SPEC-699:26340",
+          "item_client_ref": "item:SWCOMP-64",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26321",
+          "title": "Picture worker program"
+        },
+        {
+          "client_ref": "node:SPEC-699:26341",
+          "item_client_ref": "item:SWINT-6",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26321",
+          "title": "Picture channel"
+        },
+        {
+          "client_ref": "node:SPEC-699:26322",
+          "node_kind": "section",
+          "parent_client_ref": null,
+          "section_stable_id": "SPEC-699-SEC-9",
+          "source_metadata": {},
+          "title": "Development tools"
+        },
+        {
+          "client_ref": "node:SPEC-699:26342",
+          "item_client_ref": "item:SWCOMP-65",
+          "node_kind": "item_ref",
+          "parent_client_ref": "node:SPEC-699:26322",
+          "title": "Preview host tool"
+        }
+      ],
+      "source_stable_id": "SPEC-699",
+      "status_code": "draft",
+      "title": "Previewer architecture"
+    }
+  ],
+  "format_code": "workspace-spec-package",
+  "format_version": 1,
+  "idempotency_key": "export-23-a4d97f5f-19f2-40a5-ba57-87cf1cabb420",
+  "relations": [
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-51",
+      "target_client_ref": "item:SWCOMP-54"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-51",
+      "target_client_ref": "item:SWCOMP-57"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-51",
+      "target_client_ref": "item:SWCOMP-61"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-51",
+      "target_client_ref": "item:SWCOMP-62"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-52",
+      "target_client_ref": "item:SWCOMP-54"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-53",
+      "target_client_ref": "item:SWCOMP-54"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-53",
+      "target_client_ref": "item:SWCOMP-56"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-53",
+      "target_client_ref": "item:SWCOMP-61"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-54",
+      "target_client_ref": "item:SWCOMP-55"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-54",
+      "target_client_ref": "item:SWCOMP-61"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-54",
+      "target_client_ref": "item:SWCOMP-63"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-55",
+      "target_client_ref": "item:SWCOMP-56"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-55",
+      "target_client_ref": "item:SWCOMP-62"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-55",
+      "target_client_ref": "item:SWCOMP-63"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-56",
+      "target_client_ref": "item:SWCOMP-64"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-57",
+      "target_client_ref": "item:SWCOMP-58"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-57",
+      "target_client_ref": "item:SWCOMP-59"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-57",
+      "target_client_ref": "item:SWCOMP-60"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-57",
+      "target_client_ref": "item:SWCOMP-62"
+    },
+    {
+      "relation_code": "depends_on",
+      "source_client_ref": "item:SWCOMP-65",
+      "target_client_ref": "item:SWCOMP-51"
+    },
+    {
+      "relation_code": "part_of",
+      "source_client_ref": "item:SWINT-2",
+      "target_client_ref": "item:SWCOMP-51"
+    },
+    {
+      "relation_code": "part_of",
+      "source_client_ref": "item:SWINT-3",
+      "target_client_ref": "item:SWCOMP-54"
+    },
+    {
+      "relation_code": "part_of",
+      "source_client_ref": "item:SWINT-4",
+      "target_client_ref": "item:SWCOMP-57"
+    },
+    {
+      "relation_code": "part_of",
+      "source_client_ref": "item:SWINT-5",
+      "target_client_ref": "item:SWCOMP-61"
+    },
+    {
+      "relation_code": "part_of",
+      "source_client_ref": "item:SWINT-6",
+      "target_client_ref": "item:SWCOMP-64"
+    },
+    {
+      "relation_code": "uses",
+      "source_client_ref": "item:SWCOMP-52",
+      "target_client_ref": "item:SWINT-3"
+    },
+    {
+      "relation_code": "uses",
+      "source_client_ref": "item:SWCOMP-54",
+      "target_client_ref": "item:SWINT-5"
+    },
+    {
+      "relation_code": "uses",
+      "source_client_ref": "item:SWCOMP-55",
+      "target_client_ref": "item:SWINT-4"
+    },
+    {
+      "relation_code": "uses",
+      "source_client_ref": "item:SWCOMP-56",
+      "target_client_ref": "item:SWINT-6"
+    },
+    {
+      "relation_code": "uses",
+      "source_client_ref": "item:SWCOMP-58",
+      "target_client_ref": "item:SWINT-4"
+    }
+  ],
+  "source_workspace_code": "EP",
+  "verification_items": [],
+  "work_items": [
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-51",
+      "description": "Implements the preview handler classes. It connects the stream, the format, and the window.\n\n**Contract**\n\n- No exception leaves a COM method. `guarded()` changes it to an error code.\n- It reads the stream only while it opens the preview.\n- If the file cannot be read, it shows a message.\n\n**Source files**\n\n- `src/shell/preview_handler.*`\n- `src/shell/class_ids.h`\n- `src/shell/dll_main.cpp`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-51",
+      "status_code": "draft",
+      "title": "Preview handler module",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-52",
+      "description": "Writes and removes the registry entries for previews and thumbnails. It gets the name extensions from the list of formats. When it removes an entry, it restores the previous one.\n\n**Source files**\n\n- `src/shell/registration.*`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-52",
+      "status_code": "draft",
+      "title": "Registration module",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-53",
+      "description": "Implements the thumbnail provider. It uses only formats that specify a type of thumbnail.\n\n**Contract**\n\n- It reads a maximum of 64 MiB, or the limit of the format if that is less.\n- The picture worker reads the picture.\n\n**Source files**\n\n- `src/shell/thumbnail_provider.*`\n- `src/views/thumbnail.*`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-53",
+      "status_code": "draft",
+      "title": "Thumbnail module",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-54",
+      "description": "Contains one description for each format and selects the format for a file. Registration, previews, and thumbnails use this list.\n\n**Contract**\n\n- Two formats do not have the same name extension.\n- A text file always keeps the format of its name.\n- There is always a view. Content that a format cannot show gives the source or the bytes.\n\nTo add a format, add its file and its entry in `formats.cpp`.\n\n**Source files**\n\n- `src/formats/format.h`\n- `src/formats/formats.cpp`\n- `src/formats/open_content.*`\n- `src/formats/*_format.cpp`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-54",
+      "status_code": "draft",
+      "title": "Format list",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-55",
+      "description": "Contains the views for source text, Markdown, tables, pictures, program properties, bytes, and messages, and the readers for their content.\n\n**Source files**\n\n- `src/views`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-55",
+      "status_code": "draft",
+      "title": "Document views",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-56",
+      "description": "Starts the picture worker for one picture and enforces its limits.\n\n**Contract**\n\n- The limits are 5 seconds for each request and 768 MiB of memory.\n- It stops a worker that fails or exceeds a limit. The view then shows the source or the bytes.\n- It does not trust the data from the worker.\n\n**Source files**\n\n- `src/views/picture_process.*`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-56",
+      "status_code": "draft",
+      "title": "Picture process control",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-57",
+      "description": "Owns the window and the drawing device. It changes Windows messages into changes of the page.\n\n**Contract**\n\n- It does the layout of long documents in steps of a few milliseconds.\n- It makes the source view only when the user requests it.\n- After a menu closes, it checks that the preview still exists.\n\n**Source files**\n\n- `src/core/preview_window.*`: display\n- `src/core/preview_input.cpp`: keyboard, mouse, and commands\n- `src/core/outline_panel.*`\n- `src/core/settings.*`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-57",
+      "status_code": "draft",
+      "title": "Window module",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-58",
+      "description": "Contains a view and its position, zoom, and selection. It operates without a window, so tests can use it directly.\n\n**Contract**\n\n- The position is always in the document and on a full pixel.\n- A change of the zoom keeps the point below the pointer in its place.\n\n**Source files**\n\n- `src/core/page.*`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-58",
+      "status_code": "draft",
+      "title": "Page",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-59",
+      "description": "Contains the commands, their keys, and the context menu in two tables. The window does the actions.\n\n**Source files**\n\n- `src/core/commands.*`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-59",
+      "status_code": "draft",
+      "title": "Command list",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-60",
+      "description": "Finds text without a difference between uppercase and lowercase letters. It keeps the matches and gives the next and previous match. The search box only edits the text.\n\n**Source files**\n\n- `src/core/text_search.*`\n- `src/core/search_bar.*`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-60",
+      "status_code": "draft",
+      "title": "Search module",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-61",
+      "description": "Reads the stream from Windows and changes bytes to text.\n\n**Contract**\n\n- It does not trust the size that the stream reports.\n- If a stream cannot change its position, it makes a copy of a maximum of 256 MiB in memory.\n\n**Source files**\n\n- `src/core/byte_source.*`\n- `src/core/stream_source.*`\n- `src/core/text_decode.*`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-61",
+      "status_code": "draft",
+      "title": "File reading",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-62",
+      "description": "Shares the Direct2D and DirectWrite objects between all previews in the process and supplies the theme colors.\n\n**Contract**\n\n- It loads the fonts on a separate thread.\n- Drawing uses software. A graphics device adds approximately 100 ms to the first preview.\n\n**Source files**\n\n- `src/core/graphics.*`\n- `src/core/theme.*`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-62",
+      "status_code": "draft",
+      "title": "Graphics module",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-63",
+      "description": "Contains the languages with their name extensions, and finds syntax elements, definitions, and matching brackets. It uses no other part of Previewer.\n\n**Source files**\n\n- `src/highlight`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-63",
+      "status_code": "draft",
+      "title": "Language module",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-64",
+      "description": "`previewer_svg.exe` reads and draws one SVG file or image. Only this program contains the parsers for pictures.\n\n**Contract**\n\n- It has no access to the window system.\n- It ends when the preview closes.\n- It gets the content of the file from shared memory and does not open the file.\n\n**Source files**\n\n- `src/worker`\n- `third_party/lunasvg`\n- `third_party/bcdec`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-64",
+      "status_code": "draft",
+      "title": "Picture worker program",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWCOMP-65",
+      "description": "`preview_host.exe` loads the DLL without registration. It shows a preview, saves it as a picture, and can use the low rights of the Windows host.\n\n**Source files**\n\n- `tools/preview_host.cpp`",
+      "label_keys": [],
+      "source_stable_id": "SWCOMP-65",
+      "status_code": "draft",
+      "title": "Preview host tool",
+      "type_code": "component"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWINT-2",
+      "description": "COM interfaces that Windows calls: a stream for the file, a window area, and the commands to show and unload the preview. `DllRegisterServer` and `DllUnregisterServer` change the registration.",
+      "label_keys": [],
+      "source_stable_id": "SWINT-2",
+      "status_code": "draft",
+      "title": "Windows preview interfaces",
+      "type_code": "interface"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWINT-3",
+      "description": "`struct Format` contains all data about one format:\n\n- `file_names`: name extensions and full names, with their language\n- `max_bytes`: maximum size that is read from the start of the file\n- `open`: reads the file and returns a function that makes the view\n- `recognize`: finds the format from the content, for binary formats\n- `thumbnail`: type of picture for the worker, if there are thumbnails\n- `needs_fonts`: whether the view must wait for the fonts",
+      "label_keys": [],
+      "source_stable_id": "SWINT-3",
+      "status_code": "draft",
+      "title": "Format description",
+      "type_code": "interface"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWINT-4",
+      "description": "`class DocumentView` is the interface between the window and a view. A view does the layout, draws, supplies its text for selection and search, and supplies the links and the outline. Positions are in device-independent pixels at zoom 1. A view has no access to the window.\n\n**Source files**\n\n- `src/core/document_view.h`",
+      "label_keys": [],
+      "source_stable_id": "SWINT-4",
+      "status_code": "draft",
+      "title": "Document view interface",
+      "type_code": "interface"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWINT-5",
+      "description": "`class ByteSource` gives the size of a file and reads bytes at a position. All formats read files through this interface. `read_start()` reads the start of a file up to a limit and tells if there is more data.",
+      "label_keys": [],
+      "source_stable_id": "SWINT-5",
+      "status_code": "draft",
+      "title": "Byte source interface",
+      "type_code": "interface"
+    },
+    {
+      "category_code": "software",
+      "client_ref": "item:SWINT-6",
+      "description": "Shared memory and two events between the DLL and the worker. The requests are `load` and `render`. The worker writes the size of the picture and the pixels.\n\n**Source files**\n\n- `src/worker/picture_channel.h`",
+      "label_keys": [],
+      "source_stable_id": "SWINT-6",
+      "status_code": "draft",
+      "title": "Picture channel",
+      "type_code": "interface"
+    }
+  ]
+}
