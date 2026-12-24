@@ -405,6 +405,9 @@ void run(const Options& options)
     ::wprintf(L"window %.1f ms, document %.1f ms\n", milliseconds(opened - start), milliseconds(painted - start));
 
     ::SetWindowLongPtrW(frame, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(handler.Get()));
+    // Ctrl or Alt that somebody holds down in another window must not change the keys below.
+    std::array<BYTE, 256> keys{};
+    ::SetKeyboardState(keys.data());
     if (options.source) {
         ::SendMessageW(preview, WM_KEYDOWN, 'S', 0);
     }
