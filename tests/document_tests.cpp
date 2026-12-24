@@ -61,6 +61,14 @@ void test_markdown()
     CHECK(document.links.at(0) == L"https://e");
     CHECK(document.anchors.at(0).name == L"hi-there");
 
+    document = parse_markdown(L"# A\n# A\n# A-1\n# A\n# a-1\n");
+    std::vector<std::wstring> names;
+    std::ranges::transform(document.anchors, std::back_inserter(names), &Anchor::name);
+    CHECK(names == (std::vector<std::wstring>{L"a", L"a-1", L"a-1-1", L"a-2", L"a-1-2"}));
+
+    document = parse_markdown(L"[x](https://a/?b=1&amp;c=&#50;&nothing;) <https://a/?d&amp;e>");
+    CHECK(document.links == (std::vector<std::wstring>{L"https://a/?b=1&c=2&nothing;", L"https://a/?d&e"}));
+
     document = parse_markdown(L"3. a\n4. b\n   - c\n\n- [x] d\n- [ ] e\n-");
     REQUIRE(document.blocks.size() == 6);
     CHECK(document.blocks[0].marker.number == 3);

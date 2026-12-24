@@ -27,11 +27,6 @@ constexpr std::size_t max_quote_bars = 8;
 constexpr unsigned code_chunk_lines = 64;  // long code becomes many blocks, so that layout stays incremental
 constexpr std::size_t code_chunk_characters = 16 * 1024;
 
-[[nodiscard]] std::wstring attribute_text(const MD_ATTRIBUTE& attribute)
-{
-    return attribute.text == nullptr ? std::wstring{} : std::wstring{attribute.text, attribute.size};
-}
-
 void append_code_point(std::wstring& text, unsigned code_point)
 {
     if (code_point == 0 || code_point > 0x10FFFF || (code_point >= 0xD800 && code_point <= 0xDFFF)) {
@@ -71,6 +66,22 @@ void append_entity(std::wstring& text, std::wstring_view entity)
     } else {
         text += entity;
     }
+}
+
+// An address or the name of a language. Entities in it are not decoded yet.
+[[nodiscard]] std::wstring attribute_text(const MD_ATTRIBUTE& attribute)
+{
+    std::wstring text;
+    for (std::size_t i = 0; attribute.text != nullptr && attribute.substr_offsets[i] < attribute.size; ++i) {
+        const MD_OFFSET start = attribute.substr_offsets[i];
+        const std::wstring_view part{attribute.text + start, attribute.substr_offsets[i + 1] - start};
+        switch (attribute.substr_types[i]) {
+        case MD_TEXT_ENTITY: append_entity(text, part); break;
+        case MD_TEXT_NULLCHAR: text += L'\xFFFD'; break;
+        default: text += part; break;
+        }
+    }
+    return text;
 }
 
 // Text of an HTML fragment. Tags and comments go, line breaks stay.
@@ -493,10 +504,12 @@ private:
             return;
         }
         auto name = anchor_name(heading.cells.front().text);
-        // Repeated headings get "-1", "-2" and so on.
-        if (const auto repeats = anchor_uses_[name]++; repeats > 0) {
-            name += L"-" + std::to_wstring(repeats);
+        // Repeated headings get "-1", "-2" and so on, unless another heading has that name already.
+        const std::wstring original = name;
+        while (anchor_uses_.contains(name)) {
+            name = original + L"-" + std::to_wstring(++anchor_uses_[original]);
         }
+        anchor_uses_.emplace(name, 0);
         document_.anchors.push_back(Anchor{std::move(name), block_count() - 1});
     }
 
