@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace previewer {
@@ -25,13 +26,34 @@ void Page::lay_out(const Surface& surface)
     const float factor = view_->reflows_on_zoom() ? scale(surface) : surface.dpi_scale;
     const double y = view_->layout(static_cast<float>(surface.size.cx) / factor,
                                    static_cast<float>(surface.size.cy) / factor, y_);
-    scroll_to(surface, x_, y);
+    at_end_ ? scroll_to_end(surface) : scroll_to(surface, x_, y);
+}
+
+void Page::scroll_to_end(const Surface& surface)
+{
+    scroll_to(surface, x_, std::numeric_limits<double>::max());
+    at_end_ = true;
+}
+
+bool Page::settle(const Surface& surface)
+{
+    const double settled = view_->settle(y_);
+    if (at_end_) {
+        scroll_to_end(surface);
+    } else {
+        // Not on whole pixels: rounding again and again would let the page drift away.
+        const Viewport view = viewport(surface);
+        const double last = view_->size().height - static_cast<double>(view.height);
+        y_ = std::clamp(settled, 0.0, std::max(0.0, last));
+    }
+    return y_ != settled;
 }
 
 void Page::scroll_to(const Surface& surface, double x, double y)
 {
+    at_end_ = false;
     const Viewport view = viewport(surface);
-    view_->lay_out_to(y + static_cast<double>(view.height));
+    y = view_->lay_out_at(y, view.height);
     const DocumentSize size = view_->size();
     const auto clamp_and_snap = [pixels = static_cast<double>(view.scale)](double value, double limit) {
         return std::round(std::clamp(value, 0.0, std::max(0.0, limit)) * pixels) / pixels;
@@ -41,6 +63,20 @@ void Page::scroll_to(const Surface& surface, double x, double y)
 }
 
 void Page::reveal(const Surface& surface, TextRange range, float covered)
+{
+    // The first place can be an estimate. It is exact as soon as that part has been in view.
+    constexpr int attempts = 3;
+    for (int i = 0; i < attempts; ++i) {
+        const double x = x_;
+        const double y = y_;
+        reveal_once(surface, range, covered);
+        if (x_ == x && y_ == y) {
+            break;
+        }
+    }
+}
+
+void Page::reveal_once(const Surface& surface, TextRange range, float covered)
 {
     const DocumentRect place = view_->locate(range.begin);
     const DocumentRect end = view_->locate(range.end);

@@ -1,6 +1,6 @@
 // Lays out and paints a MarkdownDocument.
 //
-// Blocks are measured top to bottom: the first screen at once, the rest in slices.
+// Each block has a height, estimated at first. The blocks in view are measured at once, the others in slices.
 // Only heights are kept. DirectWrite layouts exist for the visible blocks alone.
 
 #include "core/error.h"
@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <numeric>
+#include <ranges>
 #include <utility>
 
 namespace previewer {
@@ -56,11 +57,19 @@ public:
         for (std::size_t i = 0; i < heading_sizes.size(); ++i) {
             heading_formats_[i] = graphics_->make_format(body, heading_sizes[i], DWRITE_FONT_WEIGHT_SEMI_BOLD);
         }
-        positions_.reserve(document_.blocks.size());
-        for (std::size_t i = 0; i < document_.blocks.size(); ++i) {
-            if (document_.blocks[i].kind == BlockKind::image) {
+        const std::size_t count = document_.blocks.size();
+        heights_.resize(count);
+        measured_.resize(count);
+        tops_.resize(count);
+        lines_.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const Block& block = document_.blocks[i];
+            if (block.kind == BlockKind::image) {
                 image_blocks_.push_back(i);
             }
+            const bool has_lines = block.kind != BlockKind::table_row && !block.cells.empty();
+            lines_.push_back(has_lines ? 1U + static_cast<std::uint32_t>(std::ranges::count(block.cells.front().text, L'\n'))
+                                       : 1U);
         }
     }
 
@@ -82,53 +91,71 @@ public:
 
     double layout(float width, float height, double y) override
     {
-        for (const Change& change : std::exchange(changes_, {})) {
-            y += change.old_bottom <= y ? change.growth : 0.0;
-        }
+        y = settle(y);
         if (width == width_) {
             return y;
         }
         // Remember which block is at the top, and how far it is scrolled.
-        const std::size_t anchor = block_at(y);
+        const std::size_t anchor = y > 0.0 ? block_at(y) : heights_.size();
         double offset = 0.0;
-        if (y > 0.0 && anchor < positions_.size() && positions_[anchor].height > 0.0F) {
-            offset = (y - positions_[anchor].top) / static_cast<double>(positions_[anchor].height);
+        if (anchor < heights_.size() && heights_[anchor] > 0.0F) {
+            offset = (y - top_of(anchor)) / static_cast<double>(heights_[anchor]);
         }
         width_ = width;
-        positions_.clear();
         visible_.clear();
         table_columns_.assign(document_.tables.size(), {});
-
-        double new_y = 0.0;
-        if (y > 0.0 && anchor < document_.blocks.size()) {
-            measure_through(anchor);
-            new_y = positions_[anchor].top + offset * static_cast<double>(positions_[anchor].height);
+        for (std::size_t i = 0; i < heights_.size(); ++i) {
+            heights_[i] = estimate(i);
         }
-        lay_out_to(new_y + static_cast<double>(height));
-        return new_y;
+        measured_.assign(heights_.size(), false);
+        next_ = 0;
+        known_tops_ = 0;
+
+        if (anchor < heights_.size()) {
+            measure_block(anchor);
+            y = top_of(anchor) + offset * static_cast<double>(heights_[anchor]);
+        } else {
+            y = 0.0;
+        }
+        return lay_out_at(y, height);
     }
 
     [[nodiscard]] DocumentSize size() const noexcept override
     {
-        const double bottom = measured_bottom();
-        const std::size_t left = document_.blocks.size() - positions_.size();
-        const double average = positions_.empty() ? 30.0 : bottom / static_cast<double>(positions_.size());
-        return {0.0, bottom + average * static_cast<double>(left) + static_cast<double>(page_margin)};
+        const auto margin = static_cast<double>(page_margin);
+        return {0.0, margin + (heights_.empty() ? margin : bottom_of(heights_.size() - 1))};
     }
 
-    void lay_out_to(double bottom) override
+    double lay_out_at(double y, float height) override
     {
-        while (!complete() && measured_bottom() < bottom) {
-            measure_next();
+        const auto length = static_cast<double>(height);
+        if (y >= size().height) {
+            return lay_out_end(length);
         }
+        std::size_t index = block_at(y);
+        while (index < heights_.size() && top_of(index) <= y + length) {
+            measure_block(index++);
+        }
+        return index == heights_.size() && size().height < y + length ? lay_out_end(length) : y;
+    }
+
+    double settle(double y) override
+    {
+        for (const Change& change : std::exchange(changes_, {})) {
+            y += change.old_bottom <= y ? change.growth : 0.0;
+        }
+        return y;
     }
 
     bool continue_layout(std::chrono::steady_clock::time_point deadline) override
     {
-        while (!complete() && std::chrono::steady_clock::now() < deadline) {
-            measure_next();
+        while (next_ < heights_.size() && std::chrono::steady_clock::now() < deadline) {
+            if (!measured_[next_]) {
+                change_height(next_);
+            }
+            ++next_;
         }
-        return !complete();
+        return next_ < heights_.size();
     }
 
     // Pictures that are not ready in time appear later.
@@ -137,27 +164,19 @@ public:
     Progress poll() override
     {
         const std::size_t index = images_.done();
-        if (!images_.advance(std::chrono::milliseconds{0}) || image_blocks_[index] >= positions_.size()) {
+        if (!images_.advance(std::chrono::milliseconds{0}) || !measured_[image_blocks_[index]]) {
             return Progress::none;
         }
-        const std::size_t block = image_blocks_[index];
-        const double old_bottom = positions_[block].bottom();
-        positions_[block].height = measure(block);
-        const double growth = positions_[block].bottom() - old_bottom;
-        for (std::size_t i = block + 1; i < positions_.size(); ++i) {
-            positions_[i].top += growth;
-        }
-        changes_.push_back(Change{old_bottom, growth});
+        change_height(image_blocks_[index]);
         visible_.clear();
         return Progress::resized;
     }
 
     void prepare(const Viewport& viewport) override
     {
-        lay_out_to(viewport.bottom());
         const std::size_t first = block_at(viewport.y);
         std::size_t last = first;
-        while (last < positions_.size() && positions_[last].top < viewport.bottom()) {
+        while (last < heights_.size() && top_of(last) < viewport.bottom()) {
             ++last;
         }
         std::vector<VisibleBlock> next;
@@ -177,7 +196,7 @@ public:
         }
         for (std::size_t i = 0; i < visible_.size(); ++i) {
             const std::size_t index = first_visible_ + i;
-            const auto top = static_cast<float>(positions_[index].top - viewport.y);
+            const auto top = static_cast<float>(top_of(index) - viewport.y);
             paint_quotes(target, index, top);
             paint_block(target, index, visible_[i], top, highlights);
         }
@@ -195,7 +214,7 @@ public:
             BOOL inside = FALSE;
             DWRITE_HIT_TEST_METRICS hit{};
             check(cells[i].layout->HitTestPoint(static_cast<float>(x - static_cast<double>(cells[i].x)),
-                                                static_cast<float>(y - positions_[index].top -
+                                                static_cast<float>(y - top_of(index) -
                                                                    static_cast<double>(cells[i].y)),
                                                 &trailing, &inside, &hit));
             if (inside == FALSE) {
@@ -235,8 +254,7 @@ public:
 
     double resolve(ScrollTarget target) override
     {
-        measure_through(target.place);
-        return target.place < positions_.size() ? positions_[target.place].top : 0.0;
+        return target.place < heights_.size() ? top_of(target.place) : 0.0;
     }
 
     // Blocks on lines of their own, table cells separated by tabs.
@@ -264,10 +282,10 @@ public:
         const std::size_t size = text().size();
         const std::size_t index = block_at(y);
         const std::size_t piece = first_piece(index);
-        if (index >= positions_.size() || piece >= pieces_.size()) {
+        if (index >= heights_.size() || piece >= pieces_.size()) {
             return size;
         }
-        if (y < positions_[index].top || document_.blocks[index].cells.empty()) {
+        if (y < top_of(index) || document_.blocks[index].cells.empty()) {
             return pieces_[piece].start;
         }
         const VisibleBlock block = visible_block(index);
@@ -280,7 +298,7 @@ public:
             return pieces_[piece].start;
         }
         const CellLayout& hit = block.cells[cell];
-        const auto top = static_cast<float>(y - positions_[index].top) - hit.y;
+        const auto top = static_cast<float>(y - top_of(index)) - hit.y;
         return pieces_[piece + cell].start + std::min(offset_at(*hit.layout.Get(), left - hit.x, top),
                                                       document_.blocks[index].cells[cell].text.size());
     }
@@ -293,7 +311,6 @@ public:
         }
         const auto next = std::ranges::upper_bound(pieces_, position, {}, &Piece::start);
         const Piece& piece = *std::prev(next);  // the first piece starts at 0
-        measure_through(piece.block);
         const VisibleBlock block = visible_block(piece.block);
         if (piece.cell >= block.cells.size()) {
             return {};
@@ -303,7 +320,7 @@ public:
         float y = 0.0F;
         DWRITE_HIT_TEST_METRICS hit{};
         check(cell.layout->HitTestTextPosition(static_cast<UINT32>(position - piece.start), FALSE, &x, &y, &hit));
-        return {static_cast<double>(cell.x + x), positions_[piece.block].top + static_cast<double>(cell.y + y),
+        return {static_cast<double>(cell.x + x), top_of(piece.block) + static_cast<double>(cell.y + y),
                 hit.width, hit.height};
     }
 
@@ -313,12 +330,6 @@ private:
         std::uint32_t start = 0;
         std::uint32_t block = 0;
         std::uint32_t cell = 0;
-    };
-    struct Position {
-        double top = 0.0;
-        float height = 0.0F;
-
-        [[nodiscard]] double bottom() const noexcept { return top + static_cast<double>(height); }
     };
     struct CellLayout {
         ComPtr<IDWriteTextLayout> layout;
@@ -330,7 +341,7 @@ private:
         std::vector<CellLayout> cells;
         ComPtr<IDWriteTextLayout> marker;
     };
-    // A block that became higher or lower when its picture was ready.
+    // A block that became higher or lower.
     struct Change {
         double old_bottom = 0.0;
         double growth = 0.0;
@@ -350,33 +361,85 @@ private:
 
     // --- measuring ---------------------------------------------------------
 
-    [[nodiscard]] bool complete() const noexcept { return positions_.size() == document_.blocks.size(); }
-
-    [[nodiscard]] double measured_bottom() const noexcept
+    [[nodiscard]] double top_of(std::size_t index) const noexcept
     {
-        return positions_.empty() ? static_cast<double>(page_margin) : positions_.back().bottom();
+        for (; known_tops_ <= index; ++known_tops_) {
+            const double above = known_tops_ == 0 ? static_cast<double>(page_margin) : bottom_of(known_tops_ - 1);
+            tops_[known_tops_] = above + static_cast<double>(document_.blocks[known_tops_].space_before);
+        }
+        return tops_[index];
     }
 
-    // First measured block that ends below `y`.
+    [[nodiscard]] double bottom_of(std::size_t index) const noexcept
+    {
+        return top_of(index) + static_cast<double>(heights_[index]);
+    }
+
+    // First block that ends below `y`.
     [[nodiscard]] std::size_t block_at(double y) const noexcept
     {
-        const auto found = std::ranges::upper_bound(positions_, y, {}, &Position::bottom);
-        return static_cast<std::size_t>(found - positions_.begin());
+        const auto all = std::views::iota(std::size_t{0}, heights_.size());
+        return static_cast<std::size_t>(
+            std::ranges::upper_bound(all, y, {}, [this](std::size_t index) { return bottom_of(index); }) - all.begin());
     }
 
-    void measure_through(std::size_t index)
+    // For blocks that nothing in view lies below of.
+    void measure_block(std::size_t index)
     {
-        while (!complete() && positions_.size() <= index) {
-            measure_next();
+        if (!measured_[index]) {
+            heights_[index] = measure(index);
+            measured_[index] = true;
+            known_tops_ = std::min(known_tops_, index + 1);
         }
     }
 
-    void measure_next()
+    // For all others. settle() then tells how far the page has moved.
+    void change_height(std::size_t index)
     {
-        const std::size_t index = positions_.size();
+        const double old_bottom = bottom_of(index);
+        measured_[index] = false;
+        measure_block(index);
+        changes_.push_back(Change{old_bottom, bottom_of(index) - old_bottom});
+    }
+
+    // The last blocks that fill the viewport. Returns the position that shows them.
+    [[nodiscard]] double lay_out_end(double length)
+    {
+        double used = static_cast<double>(page_margin);
+        for (std::size_t index = heights_.size(); index > 0 && used <= length; --index) {
+            measure_block(index - 1);
+            used += static_cast<double>(heights_[index - 1] + document_.blocks[index - 1].space_before);
+        }
+        return std::max(0.0, size().height - length);
+    }
+
+    // Good enough for the scroll bar, and much faster than a layout.
+    [[nodiscard]] float estimate(std::size_t index) const noexcept
+    {
+        constexpr float line_height = 1.5F;  // both relative to the size of the font
+        constexpr float character_width = 0.5F;
         const Block& block = document_.blocks[index];
-        const double top = measured_bottom() + static_cast<double>(block.space_before);
-        positions_.push_back(Position{top, measure(index)});
+        const auto text_of = [&](float size, float width) {
+            std::size_t longest = 0;
+            for (const RichText& cell : block.cells) {
+                longest = std::max(longest, cell.text.size());
+            }
+            const float wrapped = std::ceil(static_cast<float>(longest) * character_width * size / std::max(width, 1.0F));
+            return std::max(static_cast<float>(lines_[index]), wrapped) * line_height * size;
+        };
+        const float width = text_width(block);
+        switch (block.kind) {
+        case BlockKind::rule: return 1.0F;
+        case BlockKind::code: return text_of(code_size, width) + (block.continues ? 0.0F : 2.0F * code_padding);
+        case BlockKind::table_row:
+            return text_of(body_size, width / static_cast<float>(std::max<std::size_t>(block.cells.size(), 1))) +
+                   2.0F * cell_padding_y;
+        case BlockKind::heading:
+            return text_of(heading_sizes[std::clamp<std::size_t>(block.level, 1, heading_sizes.size()) - 1], width);
+        case BlockKind::image:
+        case BlockKind::paragraph: break;
+        }
+        return text_of(body_size, width);
     }
 
     [[nodiscard]] float measure(std::size_t index)
@@ -612,7 +675,7 @@ private:
     void paint_quotes(ID2D1RenderTarget& target, std::size_t index, float top) const
     {
         const Block& block = document_.blocks[index];
-        const float bottom = top + positions_[index].height;
+        const float bottom = top + heights_[index];
         for (const QuoteBar& bar : block.quotes) {
             const auto same_quote = [&bar](const QuoteBar& other) { return other.id == bar.id; };
             const bool joined = index > 0 && std::ranges::any_of(document_.blocks[index - 1].quotes, same_quote);
@@ -628,7 +691,7 @@ private:
         const Block& block = document_.blocks[index];
         const float left = page_margin + block.indent;
         const float right = left + text_width(block);
-        const float bottom = top + positions_[index].height;
+        const float bottom = top + heights_[index];
         const BrushSet& brushes = *brushes_;
 
         switch (block.kind) {
@@ -759,12 +822,17 @@ private:
     std::vector<Piece> pieces_;
 
     float width_ = 0.0F;
-    std::vector<Position> positions_;  // of the blocks measured so far
+    std::vector<float> heights_;       // of all blocks
+    std::vector<bool> measured_;       // or else the height is an estimate
+    std::vector<std::uint32_t> lines_;  // that the text of each block has without wrapping
+    std::size_t next_ = 0;             // where continue_layout() goes on
+    mutable std::vector<double> tops_;  // filled when needed
+    mutable std::size_t known_tops_ = 0;
     std::vector<std::vector<float>> table_columns_;
     EmbeddedImages images_;
     std::vector<ComPtr<ID2D1Bitmap>> bitmaps_;
     std::vector<std::size_t> image_blocks_;  // of each image
-    std::vector<Change> changes_;            // since the last layout
+    std::vector<Change> changes_;            // since the last settle()
     std::chrono::milliseconds patience_ = patience;
 
     ComPtr<ID2D1RenderTarget> target_;

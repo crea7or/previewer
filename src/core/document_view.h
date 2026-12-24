@@ -103,11 +103,16 @@ public:
     // True if the layout width shrinks as the user zooms in (text that wraps).
     [[nodiscard]] virtual bool reflows_on_zoom() const noexcept { return false; }
 
-    // Size known so far; an estimate until the layout is complete.
+    // An estimate until the layout is complete.
     [[nodiscard]] virtual DocumentSize size() const noexcept = 0;
 
-    // Makes sure everything above `bottom` is laid out.
-    virtual void lay_out_to([[maybe_unused]] double bottom) {}
+    // Lays out the part that a viewport at `y` shows, and only that. Returns the position to show, which is
+    // another one at the end of the document. A position behind the end means the end.
+    virtual double lay_out_at(double y, [[maybe_unused]] float height) { return y; }
+
+    // Places move when estimates above them are replaced: by continue_layout(), and by poll() if it returns
+    // `resized`. Returns where the content is now that was at `y` before.
+    [[nodiscard]] virtual double settle(double y) { return y; }
 
     // Goes on with an unfinished layout until the deadline. Returns true if work remains.
     virtual bool continue_layout([[maybe_unused]] std::chrono::steady_clock::time_point deadline) { return false; }
@@ -118,7 +123,7 @@ public:
 
     // For views that finish drawing after prepare(). While one is busy, the window calls
     // poll() from time to time. A view that has failed stays busy.
-    enum class Progress { none, changed, resized, failed };  // resized: call layout() again
+    enum class Progress { none, changed, resized, failed };  // resized: call settle()
     [[nodiscard]] virtual bool is_busy() const noexcept { return false; }
     virtual Progress poll() { return Progress::none; }
 
@@ -134,7 +139,7 @@ public:
         return std::nullopt;
     }
 
-    // Where the character at an offset is shown.
+    // Where the character at an offset is shown. An estimate if that part is not laid out yet.
     [[nodiscard]] virtual DocumentRect locate([[maybe_unused]] std::size_t position) { return {}; }
 
     [[nodiscard]] virtual std::optional<LinkTarget> link_at([[maybe_unused]] double x, [[maybe_unused]] double y) const
@@ -146,7 +151,7 @@ public:
     [[nodiscard]] virtual bool has_outline() const noexcept { return false; }
     [[nodiscard]] virtual std::vector<OutlineEntry> outline() { return {}; }
 
-    // Vertical position of a target from link_at() or outline().
+    // Vertical position of a target from link_at() or outline(). Right for lay_out_at(), else an estimate.
     virtual double resolve([[maybe_unused]] ScrollTarget target) { return 0.0; }
 
     // Pictures show a pattern through their transparent parts. It can be light or dark, for white or black artwork.

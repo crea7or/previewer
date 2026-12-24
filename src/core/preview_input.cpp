@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace previewer {
 namespace {
@@ -151,7 +150,10 @@ bool PreviewWindow::run(Command command)
     case Command::page_up: scroll_to(x, y - page); return true;
     case Command::page_down: scroll_to(x, y + page); return true;
     case Command::to_start: scroll_to(0.0, 0.0); return true;
-    case Command::to_end: scroll_to(x, std::numeric_limits<double>::max()); return true;
+    case Command::to_end:
+        page_.scroll_to_end(surface_);
+        page_moved();
+        return true;
     case Command::cancel: return cancel();
     }
     return false;

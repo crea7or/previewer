@@ -41,6 +41,12 @@ public:
     // Stays inside the document and on whole pixels.
     void scroll_to(const Surface& surface, double x, double y);
 
+    // Stays there while the document is still growing, until the next scroll_to().
+    void scroll_to_end(const Surface& surface);
+
+    // Keeps the place after the view has changed sizes. Returns true if something else is in view now.
+    bool settle(const Surface& surface);
+
     // Scrolls only as far as needed. `covered` is the height at the top that something else hides.
     void reveal(const Surface& surface, TextRange range, float covered);
 
@@ -67,9 +73,12 @@ public:
     [[nodiscard]] std::wstring selected_text() const;
 
 private:
+    void reveal_once(const Surface& surface, TextRange range, float covered);
+
     std::unique_ptr<DocumentView> view_;
     double x_ = 0.0;
     double y_ = 0.0;
+    bool at_end_ = false;  // scroll_to_end() was the last move
     float zoom_ = 1.0F;
     std::size_t anchor_ = 0;
     std::size_t caret_ = 0;

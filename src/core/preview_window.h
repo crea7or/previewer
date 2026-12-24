@@ -123,6 +123,7 @@ private:
     void drop_device() noexcept;
     void relayout();
     void continue_layout();
+    void settle();
     void page_moved();
     void scroll_to(double x, double y);
     void set_zoom(float zoom, POINT anchor);

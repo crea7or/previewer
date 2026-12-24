@@ -571,7 +571,12 @@ void test_embedded_images()
         CHECK(!view->is_busy());
         return view;
     };
-    const auto end_of = [](DocumentView& view) { return view.locate(view.text().size()).y; };
+    const auto end_of = [](DocumentView& view) {
+        while (view.continue_layout(std::chrono::steady_clock::now() + std::chrono::seconds{1})) {
+        }
+        static_cast<void>(view.settle(0.0));
+        return view.locate(view.text().size()).y;
+    };
 
     const std::string image = "![Dot](data:image/png;base64," + png + ")\n\n";
     const auto shown = open(image + "end");
@@ -591,13 +596,108 @@ void test_embedded_images()
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds{20};
     while (view->is_busy() && std::chrono::steady_clock::now() < stop) {
         if (view->poll() == DocumentView::Progress::resized) {
-            y = view->layout(600.0F, 400.0F, y);
+            y = view->settle(y);
             CHECK(std::abs(y - end_of(*view)) < 0.01);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds{2});
     }
     CHECK(!view->is_busy());
     CHECK(std::abs(end_of(*view) - end_of(*open(many + "end\n"))) < 0.01);
+}
+
+// Only what is in view may be laid out at once, wherever that is in a long document.
+void test_long_markdown(HWND parent)
+{
+    std::string text = "# Start\n\n";
+    for (int i = 0; i < 40'000; ++i) {
+        text += "A row with **strong** text " + std::string(static_cast<std::size_t>(i % 7) * 40, 'x') + ".\n\n";
+        text += i % 10'000 == 5'000 ? "## Section " + std::to_string(i) + "\n\n" : "";
+    }
+    text += "## Last section\n\n[up](#section-15000) The end.";
+    PreviewWindow window{parent, RECT{0, 0, 600, 400}, Graphics::shared(), make_theme(RGB(255, 255, 255)), Settings{}};
+    window.show(preview_of(L"a.md", text));
+
+    const auto position = [&window] { return ::GetScrollPos(window.handle(), SB_VERT); };
+    const auto last_position = [&window] {
+        SCROLLINFO info{};
+        info.cbSize = sizeof(info);
+        info.fMask = SIF_RANGE | SIF_PAGE;
+        ::GetScrollInfo(window.handle(), SB_VERT, &info);
+        return info.nMax + 1 - static_cast<int>(info.nPage);
+    };
+    // The text of the first line in view.
+    const auto top_line = [&window] {
+        const LPARAM corner = MAKELPARAM(300, 12);
+        ::SendMessageW(window.handle(), WM_LBUTTONDOWN, 0, corner);
+        ::SendMessageW(window.handle(), WM_LBUTTONUP, 0, MAKELPARAM(300, 60));
+        return window.selected_text();
+    };
+    auto slowest = std::chrono::steady_clock::duration{};
+    const auto timed = [&slowest](auto action) {
+        const auto start = std::chrono::steady_clock::now();
+        action();
+        slowest = std::max(slowest, std::chrono::steady_clock::now() - start);
+    };
+    const auto go_on = [&](int slices) {
+        for (int i = 0; i < slices; ++i) {
+            timed([&window] { ::SendMessageW(window.handle(), WM_TIMER, 1, 0); });
+        }
+    };
+
+    timed([&window] { press(window, VK_END); });
+    CHECK(position() > 500'000 && std::abs(position() - last_position()) <= 1);
+    for (const int width : {500, 620, 450, 600}) {
+        timed([&] { window.set_bounds(RECT{0, 0, width, 400}); });
+        CHECK(std::abs(position() - last_position()) <= 1);
+        go_on(3);
+        CHECK(std::abs(position() - last_position()) <= 1);  // the estimates above have changed
+    }
+    // A match in the middle stays where it is while the rest is laid out.
+    press(window, 'F', VK_CONTROL);
+    timed([&window] { ::SetWindowTextW(search_edit(window), L"Section 25000"); });
+    CHECK(window.selected_text() == L"Section 25000");
+    ::SendMessageW(search_edit(window), WM_KEYDOWN, VK_ESCAPE, 0);
+    MSG message{};
+    while (::PeekMessageW(&message, window.handle(), WM_APP, WM_APP + 100, PM_REMOVE) != FALSE) {
+        ::DispatchMessageW(&message);
+    }
+    const std::wstring before = top_line();
+    CHECK(!before.empty());
+    go_on(400);
+    CHECK(top_line() == before);
+    CHECK(slowest < std::chrono::milliseconds{250});
+    std::printf("Slowest step in 80000 lines of Markdown: %.0f ms\n",
+                std::chrono::duration<double, std::milli>(slowest).count());
+}
+
+// "End" stays at the end while pictures arrive, until the user moves.
+void test_end_while_loading(HWND parent)
+{
+    const std::string png = "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==";
+    std::string text;
+    for (int i = 0; i < 30; ++i) {
+        text += "Line\n\n![Dot](data:image/png;base64," + png + ")\n\n";
+    }
+    for (const bool moves : {false, true}) {
+        PreviewWindow window{parent, RECT{0, 0, 600, 400}, Graphics::shared(), make_theme(RGB(255, 255, 255)), Settings{}};
+        window.show(preview_of(L"a.md", text + "end"));
+        press(window, VK_END);
+        if (moves) {
+            press(window, VK_PRIOR);
+        }
+        const auto stop = std::chrono::steady_clock::now() + std::chrono::milliseconds{1500};
+        while (std::chrono::steady_clock::now() < stop) {
+            MSG message{};
+            while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+                ::DispatchMessageW(&message);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        const int before = ::GetScrollPos(window.handle(), SB_VERT);
+        press(window, VK_END);
+        const int after = ::GetScrollPos(window.handle(), SB_VERT);
+        CHECK(moves ? before < after - 100 : before == after);
+    }
 }
 
 // Explorer can close a preview from within any call to the stream of the file.
@@ -683,6 +783,8 @@ void test_window()
             test_closing_while_opening(parent);
             test_pages_at_high_zoom(parent);
             test_embedded_images();
+            test_long_markdown(parent);
+            test_end_while_loading(parent);
             ::DestroyWindow(parent);
         });
         CHECK(SUCCEEDED(result));
