@@ -14,22 +14,37 @@
 
 #include <chrono>
 #include <limits>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace previewer::tests {
 namespace {
 
+// Whether the picture can be shown, once the worker has decided it. That can take longer than the view waits.
+[[nodiscard]] bool is_shown(const std::unique_ptr<DocumentView>& view)
+{
+    const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    while (view && view->is_busy() && std::chrono::steady_clock::now() < stop) {
+        if (view->poll() == DocumentView::Progress::failed) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+    return view && !view->is_busy();
+}
+
 void test_svg()
 {
-    CHECK(make_svg_view(L"<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect/></svg>") != nullptr);
-    CHECK(make_svg_view(L"not svg") == nullptr);
-    CHECK(make_svg_view(L"") == nullptr);
+    CHECK(is_shown(make_svg_view(L"<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect/></svg>")));
+    CHECK(!is_shown(make_svg_view(L"not svg")));
+    CHECK(!is_shown(make_svg_view(L"")));
     std::wstring deep = L"<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>";
     for (int i = 0; i < 100'000; ++i) {
         deep += L"<g>";
     }
-    CHECK(make_svg_view(deep) == nullptr);
+    CHECK(!is_shown(make_svg_view(deep)));
 }
 
 [[nodiscard]] std::string svg_file(const std::string& content)

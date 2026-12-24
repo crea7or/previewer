@@ -262,8 +262,16 @@ void test_source_view(PreviewWindow& window)
     press(window, 'A', VK_CONTROL);
     CHECK(window.selected_text().starts_with(L"4D 5A 00 01 02 03 04 05  06 "));
     CHECK(!press(window, 'S'));
-    window.show(preview_of(L"a.psd", "not an image"));  // shows the bytes
-    press(window, 'A', VK_CONTROL);
+    window.show(preview_of(L"a.psd", "not an image"));
+    // Shows the bytes as soon as the worker has given up.
+    const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    while (!press(window, 'A', VK_CONTROL) && std::chrono::steady_clock::now() < stop) {
+        MSG message{};
+        while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+            ::DispatchMessageW(&message);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
     CHECK(window.selected_text().starts_with(L"6E 6F 74"));
     for (const auto* name : {L"a.qoi", L"a.bin", L"a.svg", L"a.csv", L"a.c"}) {
         const auto empty = preview_of(name, "");  // a message, not a dump without bytes
@@ -455,11 +463,19 @@ void test_window()
     if (station == nullptr) {
         return;
     }
-    CHECK(::SetProcessWindowStation(station) != FALSE);
+    const bool is_isolated = ::SetProcessWindowStation(station) != FALSE;
+    CHECK(is_isolated);
+    if (!is_isolated) {
+        ::CloseWindowStation(station);
+        return;  // or this would use the clipboard of the user
+    }
     const HDESK desktop = ::CreateDesktopW(L"tests", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
-    CHECK(desktop != nullptr);
     std::thread{[desktop] {
-        CHECK(::SetThreadDesktop(desktop) != FALSE);
+        const bool has_desktop = desktop != nullptr && ::SetThreadDesktop(desktop) != FALSE;
+        CHECK(has_desktop);
+        if (!has_desktop) {
+            return;
+        }
         const HRESULT result = guarded([] {
             const HWND parent = ::CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, 0, 0, 600, 400, nullptr,
                                                   nullptr, nullptr, nullptr);
@@ -484,7 +500,9 @@ void test_window()
     }}.join();
     Graphics::release_shared();
     ::SetProcessWindowStation(original);
-    ::CloseDesktop(desktop);
+    if (desktop != nullptr) {
+        ::CloseDesktop(desktop);
+    }
     ::CloseWindowStation(station);
 }
 

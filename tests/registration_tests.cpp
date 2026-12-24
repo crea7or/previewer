@@ -11,13 +11,45 @@
 namespace previewer::tests {
 namespace {
 
-// Registers into a scratch key that stands in for HKEY_CURRENT_USER.
+// A scratch key that can stand in for HKEY_CURRENT_USER. It is deleted at the end.
+class ScratchRegistry {
+public:
+    ScratchRegistry()
+    {
+        ::RegCreateKeyExW(HKEY_CURRENT_USER, path_.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &root_, nullptr);
+    }
+    ~ScratchRegistry()
+    {
+        leave();
+        if (root_ != nullptr) {
+            ::RegCloseKey(root_);
+            ::RegDeleteTreeW(HKEY_CURRENT_USER, path_.c_str());
+        }
+    }
+    ScratchRegistry(const ScratchRegistry&) = delete;
+    ScratchRegistry& operator=(const ScratchRegistry&) = delete;
+    ScratchRegistry(ScratchRegistry&&) = delete;
+    ScratchRegistry& operator=(ScratchRegistry&&) = delete;
+
+    [[nodiscard]] HKEY root() const noexcept { return root_; }
+
+    // Returns false if HKEY_CURRENT_USER still is that of the user.
+    [[nodiscard]] bool enter() noexcept
+    {
+        return root_ != nullptr && ::RegOverridePredefKey(HKEY_CURRENT_USER, root_) == ERROR_SUCCESS;
+    }
+    void leave() noexcept { ::RegOverridePredefKey(HKEY_CURRENT_USER, nullptr); }
+
+private:
+    std::wstring path_ = L"Software\\PreviewerTest" + std::to_wstring(::GetCurrentProcessId());
+    HKEY root_ = nullptr;
+};
+
 void test_registration()
 {
-    const std::wstring scratch = L"Software\\PreviewerTest" + std::to_wstring(::GetCurrentProcessId());
-    HKEY root = nullptr;
-    CHECK(::RegCreateKeyExW(HKEY_CURRENT_USER, scratch.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr,
-                            &root, nullptr) == ERROR_SUCCESS);
+    ScratchRegistry scratch;
+    const HKEY root = scratch.root();
+    CHECK(root != nullptr);
     if (root == nullptr) {
         return;
     }
@@ -53,7 +85,11 @@ void test_registration()
     ::RegSetKeyValueW(root, thumbnail(L".psd").c_str(), nullptr, REG_SZ, other.c_str(),
                       static_cast<DWORD>((other.size() + 1) * sizeof(wchar_t)));
 
-    CHECK(::RegOverridePredefKey(HKEY_CURRENT_USER, root) == ERROR_SUCCESS);
+    const bool is_isolated = scratch.enter();
+    CHECK(is_isolated);
+    if (!is_isolated) {
+        return;  // or this would change the programs of the user
+    }
     register_handlers(L"C:\\x\\previewer.dll");
     register_handlers(L"C:\\x\\previewer.dll");  // twice: must not take itself for a previous handler
     const std::wstring markdown = read(category(L".md"));
@@ -72,7 +108,7 @@ void test_registration()
     CHECK(!exists(thumbnail(L".md")));
     CHECK(read(L"Software\\Classes\\CLSID\\" + thumbnails + L"\\InprocServer32") == L"C:\\x\\previewer.dll");
     unregister_handlers();
-    ::RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
+    scratch.leave();
 
     CHECK(read(category(L".md")) == other);
     CHECK(read(thumbnail(L".psd")) == other);
@@ -82,8 +118,6 @@ void test_registration()
     CHECK(!exists(L"Software\\Classes\\.exe"));
     CHECK(!exists(L"Software\\Classes\\batfile"));
     CHECK(!exists(L"Software\\Classes\\CLSID\\" + markdown));
-    ::RegCloseKey(root);
-    ::RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());
 }
 
 }  // namespace
