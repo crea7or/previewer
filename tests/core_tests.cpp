@@ -13,7 +13,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -69,6 +71,35 @@ void test_search()
     CHECK(find_all(L"aaaa", L"AA") == (Matches{0, 2}));
     CHECK(find_all(L"x \x041F\x0420", L"\x043F\x0440") == (Matches{2}));
     CHECK(find_all(L"abc", L"").empty());
+
+    // The same as looking at every place, also where parts of the query repeat.
+    std::mt19937 random{1};
+    const auto word = [&random](std::size_t length) {
+        std::wstring text;
+        while (text.size() < length) {
+            text += L"aAb"[random() % 3];
+        }
+        return text;
+    };
+    for (int round = 0; round < 5000; ++round) {
+        const std::wstring text = word(random() % 40);
+        const std::wstring query = word(1 + random() % 6);
+        Matches expected;
+        for (std::size_t i = 0; i + query.size() <= text.size();) {
+            const bool found = ::_wcsnicmp(text.c_str() + i, query.c_str(), query.size()) == 0;
+            if (found) {
+                expected.push_back(static_cast<std::uint32_t>(i));
+            }
+            i += found ? query.size() : 1;
+        }
+        CHECK(find_all(text, query) == expected);
+    }
+
+    // Every place nearly matches: this took a hundred times as long as the text is.
+    const std::wstring text(8'000'000, L'a');
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(find_all(text, std::wstring(199, L'a') + L'b').empty());
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds{1500});
     CHECK(find_all(L"ab", L"abc").empty());
 
     TextSearch search;

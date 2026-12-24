@@ -29,6 +29,21 @@ private:
     std::vector<wchar_t> lower_ = std::vector<wchar_t>(size);
 };
 
+// For each start of the word, the length of its longest end that the word also starts with.
+[[nodiscard]] std::vector<std::size_t> borders_of(std::wstring_view word)
+{
+    std::vector<std::size_t> borders(word.size());
+    std::size_t length = 0;
+    for (std::size_t i = 1; i < word.size(); ++i) {
+        while (length > 0 && word[i] != word[length]) {
+            length = borders[length - 1];
+        }
+        length += word[i] == word[length] ? 1U : 0U;
+        borders[i] = length;
+    }
+    return borders;
+}
+
 }  // namespace
 
 std::vector<std::uint32_t> find_all(std::wstring_view text, std::wstring_view query)
@@ -40,16 +55,18 @@ std::vector<std::uint32_t> find_all(std::wstring_view text, std::wstring_view qu
     static const LowerCaseTable lower;
     std::wstring wanted{query};
     std::ranges::transform(wanted, wanted.begin(), [](wchar_t ch) { return lower[ch]; });
+    const std::vector<std::size_t> borders = borders_of(wanted);
 
-    const std::size_t last = text.size() - wanted.size();
-    for (std::size_t i = 0; i <= last;) {
-        const auto candidate = text.substr(i, wanted.size());
-        if (lower[candidate.front()] == wanted.front() &&
-            std::ranges::equal(candidate, wanted, {}, [](wchar_t ch) { return lower[ch]; })) {
-            matches.push_back(static_cast<std::uint32_t>(i));
-            i += wanted.size();
-        } else {
-            ++i;
+    // Knuth-Morris-Pratt: never goes back in the text, however much of it nearly matches.
+    std::size_t matched = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const wchar_t ch = lower[text[i]];
+        while (matched > 0 && ch != wanted[matched]) {
+            matched = borders[matched - 1];
+        }
+        if (ch == wanted[matched] && ++matched == wanted.size()) {
+            matches.push_back(static_cast<std::uint32_t>(i + 1 - matched));
+            matched = 0;
         }
     }
     return matches;

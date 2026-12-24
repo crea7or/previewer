@@ -337,9 +337,10 @@ bool PreviewWindow::open_search(const std::wstring& query)
     }
     search_bar_->set_query(initial);
     search_bar_->focus();
-    find_matches();
     if (query.empty() && !initial.empty()) {
         on_query_changed();
+    } else {
+        find_matches();
     }
     return true;
 }
