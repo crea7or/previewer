@@ -55,6 +55,8 @@ struct Theme {
 // Picks light or dark from the host background if given, else from the system setting.
 [[nodiscard]] Theme make_theme(std::optional<COLORREF> host_background);
 
+[[nodiscard]] COLORREF to_colorref(const D2D1_COLOR_F& color) noexcept;
+
 [[nodiscard]] ThemeColor color_of(TokenKind kind) noexcept;
 
 class BrushSet {

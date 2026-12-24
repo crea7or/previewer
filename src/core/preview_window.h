@@ -3,6 +3,7 @@
 
 #include "core/document_view.h"
 #include "core/graphics.h"
+#include "core/outline_panel.h"
 #include "core/search_bar.h"
 #include "core/theme.h"
 #include "core/win.h"
@@ -63,6 +64,7 @@ private:
 
     void on_paint();
     void on_size();
+    void arrange();
     void on_scroll_bar(int bar, UINT request);
     void on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal);
     void on_click(POINT point);
@@ -92,6 +94,11 @@ private:
     bool go_to_match(bool forward);
     void update_search_status();
 
+    bool toggle_outline();
+    void close_outline();
+    void refresh_outline();
+    void go_to_entry(std::size_t index);
+
     bool toggle_source();
     void watch_view() noexcept;
     void poll_views();
@@ -114,7 +121,8 @@ private:
     std::shared_ptr<Graphics> graphics_;
     Theme theme_;
     HWND window_ = nullptr;
-    SIZE client_{};
+    SIZE window_size_{};
+    SIZE client_{};  // without the outline
     float dpi_scale_ = 1.0F;
     bool updating_scroll_bars_ = false;
     bool dragging_ = false;
@@ -123,6 +131,9 @@ private:
     std::wstring query_;
     std::size_t search_origin_ = 0;  // where the search starts while the user types
     std::vector<std::uint32_t> matches_;
+
+    std::unique_ptr<OutlinePanel> outline_;
+    std::vector<OutlineEntry> entries_;  // in outline_
 
     std::function<std::unique_ptr<DocumentView>()> make_source_;  // until the source is first shown
     bool showing_source_ = false;

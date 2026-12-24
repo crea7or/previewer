@@ -51,6 +51,7 @@ endif()
 add_library(previewer_core STATIC
     src/core/file_type.cpp
     src/core/graphics.cpp
+    src/core/outline_panel.cpp
     src/core/preview_window.cpp
     src/core/search_bar.cpp
     src/core/stream_reader.cpp
@@ -63,6 +64,7 @@ add_library(previewer_core STATIC
     src/highlight/html_lexer.cpp
     src/highlight/lexer.cpp
     src/highlight/markdown_lexer.cpp
+    src/highlight/outline.cpp
     src/highlight/script_lexers.cpp
     src/views/hex_view.cpp
     src/views/highlights.cpp

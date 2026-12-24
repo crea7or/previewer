@@ -98,6 +98,7 @@ void PreviewWindow::unregister_class() noexcept
 {
     ::UnregisterClassW(class_name, module_handle());
     SearchBar::unregister_class();
+    OutlinePanel::unregister_class();
 }
 
 void PreviewWindow::show(Preview preview)
@@ -107,6 +108,7 @@ void PreviewWindow::show(Preview preview)
     other_ = Page{};
     make_source_ = std::move(preview.make_source);
     showing_source_ = false;
+    close_outline();
     relayout();
     watch_view();
     ::ShowWindow(window_, SW_SHOWNA);
@@ -132,6 +134,9 @@ void PreviewWindow::set_theme(const Theme& theme)
     apply_window_theme();
     if (search_) {
         search_->set_theme(theme_);
+    }
+    if (outline_) {
+        outline_->set_theme(theme_);
     }
     drop_device();
     invalidate();
@@ -172,8 +177,8 @@ void PreviewWindow::ensure_device()
     // keeps resizing and scrolling from waiting for the display.
     const auto properties = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(), 96.0F,
                                                          96.0F);
-    const auto size = D2D1::SizeU(static_cast<UINT32>(std::max<LONG>(1, client_.cx)),
-                                  static_cast<UINT32>(std::max<LONG>(1, client_.cy)));
+    const auto size = D2D1::SizeU(static_cast<UINT32>(std::max<LONG>(1, window_size_.cx)),
+                                  static_cast<UINT32>(std::max<LONG>(1, window_size_.cy)));
     check(graphics_->d2d().CreateHwndRenderTarget(properties, D2D1::HwndRenderTargetProperties(window_, size,
                                                                                    D2D1_PRESENT_OPTIONS_IMMEDIATELY),
                                                   &target_));
@@ -285,14 +290,24 @@ void PreviewWindow::on_size()
     RECT client{};
     ::GetClientRect(window_, &client);
     const SIZE size{client.right, client.bottom};
-    const bool changed = size.cx != client_.cx || size.cy != client_.cy;
-    client_ = size;
+    const bool changed = size.cx != window_size_.cx || size.cy != window_size_.cy;
+    window_size_ = size;
     if (!changed) {
         return;
     }
     if (target_ && FAILED(target_->Resize(D2D1::SizeU(static_cast<UINT32>(std::max<LONG>(1, size.cx)),
                                                       static_cast<UINT32>(std::max<LONG>(1, size.cy)))))) {
         drop_device();
+    }
+    arrange();
+}
+
+// Divides the window between the document and the outline.
+void PreviewWindow::arrange()
+{
+    client_ = window_size_;
+    if (outline_) {
+        client_.cx = outline_->place(window_size_, dpi_scale_);
     }
     if (search_) {
         search_->place(client_, dpi_scale_);
@@ -366,7 +381,8 @@ bool PreviewWindow::translate(const MSG& message)
         }
         return message.message == WM_KEYDOWN && handle_key(static_cast<UINT>(message.wParam));
     }
-    if (!search_ || !search_->owns(message.hwnd)) {
+    const bool is_ours = (search_ && search_->owns(message.hwnd)) || (outline_ && outline_->owns(message.hwnd));
+    if (!is_ours) {
         return false;
     }
     // Explorer has its own plans for keys such as Backspace and Delete, so typing must not reach it.
@@ -425,9 +441,18 @@ bool PreviewWindow::handle_key(UINT virtual_key)
             select(TextRange{page_.caret, page_.caret});
             return true;
         }
+        if (outline_) {
+            close_outline();
+            return true;
+        }
         return false;  // lets the host have it
     case L'S':
         if (toggle_source()) {
+            return true;
+        }
+        break;
+    case L'O':
+        if (toggle_outline()) {
             return true;
         }
         break;
@@ -740,6 +765,52 @@ void PreviewWindow::update_search_status()
     search_->set_status(std::move(status));
 }
 
+// --- outline ---------------------------------------------------------------
+
+bool PreviewWindow::toggle_outline()
+{
+    if (outline_) {
+        close_outline();
+        return true;
+    }
+    if (!page_.view || !page_.view->has_outline()) {
+        return false;
+    }
+    outline_ = std::make_unique<OutlinePanel>(window_, theme_);
+    refresh_outline();
+    arrange();
+    outline_->focus();
+    return true;
+}
+
+void PreviewWindow::close_outline()
+{
+    if (!outline_) {
+        return;
+    }
+    const bool had_focus = outline_->owns(::GetFocus());
+    outline_.reset();
+    entries_ = {};
+    arrange();
+    if (had_focus) {
+        focus();
+    }
+}
+
+void PreviewWindow::refresh_outline()
+{
+    entries_ = page_.view->outline();
+    outline_->set_entries(entries_);
+}
+
+void PreviewWindow::go_to_entry(std::size_t index)
+{
+    if (page_.view && index < entries_.size()) {
+        const double y = page_.view->resolve(entries_[index].target);
+        scroll_to(0.0, y - static_cast<double>(page_.view->header_height()));
+    }
+}
+
 // --- source and menu -------------------------------------------------------
 
 void PreviewWindow::watch_view() noexcept
@@ -796,6 +867,9 @@ bool PreviewWindow::toggle_source()
     if (target_) {
         page_.view->attach_device(*target_.Get(), *brushes_, theme_);
     }
+    if (outline_) {
+        page_.view->has_outline() ? refresh_outline() : close_outline();
+    }
     relayout();
     if (search_) {
         has_text() ? find_matches() : close_search();
@@ -806,7 +880,7 @@ bool PreviewWindow::toggle_source()
 
 void PreviewWindow::on_context_menu(LPARAM position)
 {
-    enum Command : UINT { none, copy, all, find, source };
+    enum Command : UINT { none, copy, all, find, outline, source };
     struct MenuDeleter {
         void operator()(HMENU menu) const noexcept { ::DestroyMenu(menu); }
     };
@@ -820,8 +894,16 @@ void PreviewWindow::on_context_menu(LPARAM position)
     add(copy, L"&Copy\tCtrl+C", !selection().empty());
     add(all, L"Select &all\tCtrl+A", has_text());
     add(find, L"&Find\tCtrl+F", has_text());
-    if (make_source_ || other_.view) {
+    const bool can_outline = page_.view->has_outline();
+    const bool has_source = make_source_ || other_.view;
+    if (can_outline || has_source) {
         ::AppendMenuW(menu.get(), MF_SEPARATOR, 0, nullptr);
+    }
+    if (can_outline) {
+        add(outline, L"&Outline\tO", true);
+        ::CheckMenuItem(menu.get(), outline, outline_ ? MF_CHECKED : MF_UNCHECKED);
+    }
+    if (has_source) {
         add(source, L"&Source\tS", true);
         ::CheckMenuItem(menu.get(), source, showing_source_ ? MF_CHECKED : MF_UNCHECKED);
     }
@@ -841,6 +923,7 @@ void PreviewWindow::on_context_menu(LPARAM position)
     case copy: copy_selection(); break;
     case all: select_all(); break;
     case find: open_search({}); break;
+    case outline: toggle_outline(); break;
     case source: toggle_source(); break;
     case none: break;
     }
@@ -938,6 +1021,8 @@ LRESULT PreviewWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam
     case SearchBar::query_changed: on_query_changed(); return 0;
     case SearchBar::step: go_to_match(wparam != 0); return 0;
     case SearchBar::closed: close_search(); return 0;
+    case OutlinePanel::chosen: go_to_entry(static_cast<std::size_t>(wparam)); return 0;
+    case OutlinePanel::closed: close_outline(); return 0;
     case WM_SETCURSOR:
         if (LOWORD(lparam) == HTCLIENT && on_set_cursor()) {
             return TRUE;
@@ -964,10 +1049,7 @@ LRESULT PreviewWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam
         break;
     case WM_DPICHANGED_AFTERPARENT:
         dpi_scale_ = static_cast<float>(::GetDpiForWindow(window_)) / 96.0F;
-        if (search_) {
-            search_->place(client_, dpi_scale_);
-        }
-        relayout();
+        arrange();
         return 0;
     default: break;
     }

@@ -32,6 +32,7 @@ constexpr wchar_t usage[] =
     L"  --pages N          scroll down N pages first\n"
     L"  --end              scroll to the end first\n"
     L"  --source           show the source of a Markdown or SVG file\n"
+    L"  --outline          show the list of headings or definitions\n"
     L"  --find TEXT        search for a text first\n"
     L"  --zoom N           zoom in N steps first (negative: out)\n"
     L"  --wait MS          wait before the picture is taken (default 250)\n"
@@ -50,6 +51,7 @@ struct Options {
     int wait = 250;
     bool end = false;
     bool source = false;
+    bool outline = false;
     std::wstring find;
     bool low_integrity = false;
 };
@@ -70,6 +72,8 @@ struct Options {
             options.end = true;
         } else if (argument == L"--source") {
             options.source = true;
+        } else if (argument == L"--outline") {
+            options.outline = true;
         } else if (argument == L"--find" && has_value) {
             options.find = arguments[++i];
         } else if (argument == L"--png" && has_value) {
@@ -335,6 +339,9 @@ void run(const Options& options)
     ::SetWindowLongPtrW(frame, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(handler.Get()));
     if (options.source) {
         ::SendMessageW(preview, WM_KEYDOWN, 'S', 0);
+    }
+    if (options.outline) {
+        ::SendMessageW(preview, WM_KEYDOWN, 'O', 0);
     }
     if (!options.find.empty()) {
         ::SendMessageW(preview, WM_KEYDOWN, VK_F3, 0);  // opens the search box and gives it the focus

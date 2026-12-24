@@ -70,6 +70,7 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
 | `Ctrl` + `F` | Search; `Enter` or `F3` for the next match, with `Shift` for the previous one |
 | `Esc` | Close the search box, or clear the selection |
 | `S` | Markdown, SVG, tables, JSON written on one line: switch between the formatted view and the source |
+| `O` | Markdown and code: list the headings, classes and functions, to jump to them |
 | `B` | SVG: light or dark background |
 
 ## Known limits

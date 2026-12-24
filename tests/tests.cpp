@@ -6,6 +6,7 @@
 #include "core/text_decode.h"
 #include "core/text_search.h"
 #include "highlight/lexer.h"
+#include "highlight/outline.h"
 #include "shell/registration.h"
 #include "views/json_format.h"
 #include "views/markdown_document.h"
@@ -662,6 +663,141 @@ void test_hex_dump()
     CHECK(has(Language::hex_dump, dump, L".ELF.abcdefghijk", TokenKind::string));
 }
 
+// The outline as "0 title, 1 title inside of it".
+[[nodiscard]] std::wstring outline_of(Language language, std::wstring_view text)
+{
+    std::wstring result;
+    for (const Symbol& symbol : find_symbols(language, text)) {
+        CHECK(symbol.position < text.size());
+        result += (result.empty() ? L"" : L", ") + std::to_wstring(symbol.level) + L' ' + symbol.title;
+    }
+    return result;
+}
+
+void test_outline()
+{
+    const auto is = [](Language language, std::wstring_view text, std::wstring_view expected) {
+        const std::wstring found = outline_of(language, text);
+        if (found != expected) {
+            ++failures;
+            std::printf("outline: %ls\n  instead of %ls\n", found.c_str(), std::wstring{expected}.c_str());
+        }
+    };
+    is(Language::cpp, LR"(
+#include <map>
+#define TWICE(x) do { \
+    x; } while (0)
+namespace a::b {
+namespace {
+class Foo; // class Bar {
+template <class T, typename U = int> struct Pair final : Base<T> { T first; };
+class alignas(16) Foo : public Bar {
+public:
+    Foo(int a) : a_{a}, b_(b) { if (a) { call(a); } }
+    ~Foo() = default;
+    explicit(false) Foo(const char* text = "}");
+    [[nodiscard]] bool operator==(const Foo&) const = default;
+    Foo& operator=(const Foo&) = delete;
+    void operator()(int x) const noexcept(true) { x; }
+    static constexpr int values[] = {1, 2};
+private:
+    enum class Kind : int { one, two };
+    int a_{3};
+};
+}
+Foo::Foo(std::vector<int> v) : a_(std::move(v)) {}
+auto Foo::run() -> int { auto f = [](int a) { return a; }; return f({1}); }
+std::map<int, int> table{{1, 2}};
+static struct Foo* make(int a)
+{
+}
+extern "C" { int c_function(void); }
+using X = int;
+}
+int main() { for (;;) { } }
+)", L"0 struct Pair, 0 class Foo, 1 Foo, 1 ~Foo, 1 Foo, 1 operator==, 1 operator=, 1 operator(), 1 enum Kind, "
+    L"0 Foo::Foo, 0 Foo::run, 0 make, 0 c_function, 0 main");
+    is(Language::rust, LR"(
+#[derive(Debug)]
+pub struct Point { x: i32 }
+struct Unit(i32);
+impl<T> Shape for Point where T: Copy {
+    pub(crate) fn area<'a>(&'a self) -> f64 { match self { _ => {} } }
+}
+trait Shape { fn area(&self) -> f64; }
+mod tests { fn inner() {} }
+fn main() { let f: fn(i32) = g; struct Local {} }
+)", L"0 struct Point, 0 struct Unit, 0 impl<T> Shape for Point, 1 area, 0 trait Shape, 1 area, 0 mod tests, 1 inner, 0 main");
+    is(Language::go, LR"(package main
+import "fmt"
+type Point struct {
+	x int
+}
+type Name string
+func (p *Point) Move(dx int) (int, error) {
+	if dx > 0 { return 1, nil }
+}
+var f = func() { }
+func main() {}
+)", L"0 Point, 0 Name, 0 Move, 0 main");
+    is(Language::typescript, LR"(import { a } from 'b'
+export default class Foo<T> extends Bar {
+  count = 1
+  handler = (e: Event) => { }
+  constructor(a: string) { super(a) }
+  async load<K>(id: K): Promise<void> { if (x) { y() } }
+}
+export const add = (a: number, b: number): number => a + b
+const later: Handler = async (x) => { }
+const old = function (x) { return x }
+export function named<T>(x: T) { }
+start(1)
+if (window) { start() }
+app.get('/', (req, res) => { res.send() })
+interface Shape { area(): number }
+module.exports.run = function () { }
+)", L"0 class Foo, 1 handler, 1 constructor, 1 load, 0 add, 0 later, 0 old, 0 named, 0 interface Shape, 0 run");
+    is(Language::csharp, LR"(namespace A.B {
+    [Serializable]
+    public sealed class Foo<T> : Base where T : class {
+        public Foo(int a) : base(a) { }
+        public int Size { get; set; }
+        public int Twice() => 2 * Size;
+        abstract void Later();
+    }
+    public record Point(int X, int Y);
+})", L"0 class Foo, 1 Foo, 1 Twice, 1 Later, 0 Point");
+    is(Language::java, LR"(package x;
+@Deprecated
+public class Foo extends Bar implements Baz {
+    @Test(timeout = 5) public void run() throws Exception { new Thread(() -> { go(); }).start(); }
+    int size = compute(1);
+    interface Inner { void call(); }
+})", L"0 class Foo, 1 run, 1 interface Inner, 2 call");
+    is(Language::python, LR"(import x
+class Foo:
+    """
+    def not_this(): pass
+    """
+    def run(self):
+        def helper(): pass
+    async def later(self): pass
+def main(): pass
+# def comment(): pass
+)", L"0 class Foo, 1 run, 2 helper, 1 later, 0 main");
+    is(Language::shell, L"build() {\n}\nfunction clean-up {\n}\necho build\n", L"0 build, 0 clean-up");
+    is(Language::powershell, L"function Get-Thing($x) { }\nclass Foo { }\n$function = 1", L"0 Get-Thing, 0 class Foo");
+    is(Language::batch, L":start\n:: comment\ngoto start\n:end", L"0 start, 0 end");
+    is(Language::cmake, L"add_library(core STATIC)\n# add_library(x)\nfunction(go)\n", L"0 add_library core, 0 function go");
+    is(Language::sql, L"CREATE TABLE IF NOT EXISTS users (id int);\ncreate or replace view v as select 1;",
+       L"0 table users, 0 view v");
+    is(Language::toml, L"a = 1\n[server]\nb = [1]\n[[item]]\n", L"0 server, 0 item");
+    is(Language::yaml, L"a: 1\nb:\n  c: 2\n- d: 3\n# e: 4\n", L"0 a, 0 b");
+    is(Language::json, L"{\"a\": {\"b\": 1}, // \"x\": 1\n\"c\\\"\": [\"d\"]}", L"0 a, 0 c\\\"");
+    is(Language::markdown, L"# One\n```\n# not this\n```\n### Three ###\n#none", L"0 One, 2 Three");
+    CHECK(!has_symbols(Language::plain));
+}
+
 void test_search()
 {
     using Matches = std::vector<std::uint32_t>;
@@ -840,6 +976,45 @@ void test_table_view(PreviewWindow& window)
     CHECK(window.selected_text().starts_with(L"name,\"long name"));
 }
 
+void test_outline_panel(PreviewWindow& window)
+{
+    const auto list = [&window] {
+        const HWND panel = ::FindWindowExW(window.handle(), nullptr, L"PreviewerOutline", nullptr);
+        return panel != nullptr ? ::FindWindowExW(panel, nullptr, L"LISTBOX", nullptr) : nullptr;
+    };
+    const auto choose = [&list](WPARAM index) {
+        ::SendMessageW(list(), LB_SETCURSEL, index, 0);
+        ::SendMessageW(::GetParent(list()), WM_COMMAND, MAKEWPARAM(0, LBN_SELCHANGE), 0);
+    };
+    std::string markdown = "## One\n";
+    for (int i = 0; i < 200; ++i) {
+        markdown += "\ntext\n";
+    }
+    markdown += "\n### Two\n" + markdown;
+    window.show(preview_of(L"a.md", markdown));
+    CHECK(press(window, 'O'));
+    CHECK(list() != nullptr);
+    CHECK(::GetFocus() == list());
+    CHECK(::SendMessageW(list(), LB_GETCOUNT, 0, 0) == 3);
+    CHECK(::SendMessageW(list(), LB_GETITEMDATA, 1, 0) == 1);
+    choose(1);
+    const int two = ::GetScrollPos(window.handle(), SB_VERT);
+    CHECK(two > 1000);
+    CHECK(press(window, 'S'));  // the source has the same headings
+    CHECK(::SendMessageW(list(), LB_GETCOUNT, 0, 0) == 3);
+    choose(2);
+    CHECK(::GetScrollPos(window.handle(), SB_VERT) > 1000);
+    CHECK(press(window, VK_ESCAPE));
+    CHECK(list() == nullptr);
+    CHECK(::GetFocus() == window.handle());
+    window.show(preview_of(L"a.cpp", "int a;"));
+    CHECK(press(window, 'O'));
+    choose(0);  // "(nothing found)"
+    window.show(preview_of(L"a.txt", "text"));
+    CHECK(list() == nullptr);
+    CHECK(!press(window, 'O'));
+}
+
 void test_source_view(PreviewWindow& window)
 {
     const auto scroll_position = [&window] { return ::GetScrollPos(window.handle(), SB_VERT); };
@@ -1004,6 +1179,7 @@ void test_window()
                 test_search_box(window);
                 test_source_view(window);
                 test_table_view(window);
+                test_outline_panel(window);
                 test_failing_view(window);
                 test_context_menu(window);
                 report_search_speed(window);
@@ -1037,6 +1213,7 @@ void test_random_input()
             text += fragments[random() % fragments.size()];
         }
         static_cast<void>(lex(static_cast<Language>(random() % language_count), text));
+        static_cast<void>(outline_of(static_cast<Language>(random() % language_count), text));
         for (const Block& block : parse_markdown(text).blocks) {
             for (const RichText& cell : block.cells) {
                 for (const TextSpan& span : cell.spans) {
@@ -1100,6 +1277,7 @@ int main()
     test_tables();
     test_json_format();
     test_hex_dump();
+    test_outline();
     test_search();
     test_window();
     test_random_input();

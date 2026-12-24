@@ -3,6 +3,7 @@
 
 #include "core/error.h"
 #include "highlight/lexer.h"
+#include "highlight/outline.h"
 #include "views/highlights.h"
 #include "views/views.h"
 
@@ -130,6 +131,19 @@ public:
         return {static_cast<double>(gutter_width_ + padding + x),
                 static_cast<double>(padding) + static_cast<double>(index) * row_height(), hit.width, row_height_};
     }
+
+    [[nodiscard]] bool has_outline() const noexcept override { return has_symbols(language_); }
+
+    [[nodiscard]] std::vector<OutlineEntry> outline() override
+    {
+        std::vector<OutlineEntry> entries;
+        for (Symbol& symbol : find_symbols(language_, text())) {
+            entries.push_back(OutlineEntry{std::move(symbol.title), symbol.level, ScrollTarget{symbol.position}});
+        }
+        return entries;
+    }
+
+    double resolve(ScrollTarget target) override { return static_cast<double>(row_of(target.place)) * row_height(); }
 
 private:
     struct Row {

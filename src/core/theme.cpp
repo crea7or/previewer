@@ -2,6 +2,8 @@
 
 #include "core/error.h"
 
+#include <cmath>
+
 namespace previewer {
 namespace {
 
@@ -55,6 +57,12 @@ Theme make_theme(std::optional<COLORREF> host_background)
                          static_cast<float>(GetBValue(color)) / 255.0F);
     }
     return theme;
+}
+
+COLORREF to_colorref(const D2D1_COLOR_F& color) noexcept
+{
+    const auto channel = [](float value) { return static_cast<BYTE>(std::lround(value * 255.0F)); };
+    return RGB(channel(color.r), channel(color.g), channel(color.b));
 }
 
 ThemeColor color_of(TokenKind kind) noexcept

@@ -33,12 +33,6 @@ constexpr float status_width = 104.0F;
     return ::GetKeyState(key) < 0;
 }
 
-[[nodiscard]] COLORREF to_colorref(const D2D1_COLOR_F& color) noexcept
-{
-    const auto channel = [](float value) { return static_cast<BYTE>(std::lround(value * 255.0F)); };
-    return RGB(channel(color.r), channel(color.g), channel(color.b));
-}
-
 }  // namespace
 
 SearchBar::SearchBar(HWND parent, const Theme& theme, float dpi_scale)

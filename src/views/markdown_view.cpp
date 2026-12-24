@@ -178,6 +178,28 @@ public:
         return std::nullopt;
     }
 
+    [[nodiscard]] bool has_outline() const noexcept override { return true; }
+
+    [[nodiscard]] std::vector<OutlineEntry> outline() override
+    {
+        constexpr std::size_t longest = 200;
+        std::vector<OutlineEntry> entries;
+        std::uint32_t top_level = 6;
+        for (std::size_t i = 0; i < document_.blocks.size(); ++i) {
+            const Block& block = document_.blocks[i];
+            if (block.kind == BlockKind::heading && !block.cells.empty()) {
+                top_level = std::min<std::uint32_t>(top_level, block.level);
+                std::wstring title = block.cells.front().text.substr(0, longest);
+                std::ranges::replace(title, L'\n', L' ');
+                entries.push_back(OutlineEntry{std::move(title), static_cast<int>(block.level), ScrollTarget{i}});
+            }
+        }
+        for (OutlineEntry& entry : entries) {
+            entry.level -= static_cast<int>(top_level);
+        }
+        return entries;
+    }
+
     double resolve(ScrollTarget target) override
     {
         measure_through(target.place);

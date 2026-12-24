@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 namespace previewer {
 
@@ -41,6 +42,13 @@ struct ScrollTarget {
     std::size_t place = 0;
 };
 using LinkTarget = std::variant<std::wstring, ScrollTarget>;  // or a URL
+
+// A heading or definition in the document.
+struct OutlineEntry {
+    std::wstring title;  // at most 200 characters
+    int level = 0;       // 0 for the outermost
+    ScrollTarget target;
+};
 
 // Part of DocumentView::text().
 struct TextRange {
@@ -124,7 +132,11 @@ public:
         return std::nullopt;
     }
 
-    // Vertical position of a link target from link_at().
+    // Whether outline() makes sense for this kind of document. It can still be empty.
+    [[nodiscard]] virtual bool has_outline() const noexcept { return false; }
+    [[nodiscard]] virtual std::vector<OutlineEntry> outline() { return {}; }
+
+    // Vertical position of a target from link_at() or outline().
     virtual double resolve([[maybe_unused]] ScrollTarget target) { return 0.0; }
 
     // Returns true if the key changed the view and it must be repainted.
