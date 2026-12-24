@@ -1,0 +1,89 @@
+cmake_minimum_required(VERSION 3.25)
+project(previewer VERSION 0.1.0 LANGUAGES C CXX RC)
+
+option(PREVIEWER_ANALYZE "Run MSVC code analysis with the C++ Core Guidelines rules" OFF)
+
+if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "Previewer needs MSVC targeting x64.")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+# Static runtime: prevhost.exe then needs no redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_compile_options(/utf-8 /guard:cf)
+add_link_options(/guard:cf $<$<CONFIG:RelWithDebInfo>:/OPT:REF> $<$<CONFIG:RelWithDebInfo>:/OPT:ICF> $<$<CONFIG:RelWithDebInfo>:/INCREMENTAL:NO>)
+
+# --- third party -----------------------------------------------------------
+add_library(md4c STATIC third_party/md4c/md4c.c third_party/md4c/entity.c)
+target_include_directories(md4c SYSTEM PUBLIC third_party/md4c)
+target_compile_definitions(md4c PUBLIC MD4C_USE_UTF16 UNICODE _UNICODE)
+target_compile_options(md4c PRIVATE /W0)
+
+file(GLOB lunasvg_sources CONFIGURE_DEPENDS
+    third_party/lunasvg/source/*.cpp third_party/lunasvg/plutovg/source/*.c)
+add_library(lunasvg STATIC ${lunasvg_sources})
+target_include_directories(lunasvg SYSTEM
+    PUBLIC third_party/lunasvg/include
+    PRIVATE third_party/lunasvg/source third_party/lunasvg/plutovg/include third_party/lunasvg/plutovg/source)
+target_compile_definitions(lunasvg
+    PUBLIC LUNASVG_BUILD_STATIC
+    PRIVATE LUNASVG_BUILD PLUTOVG_BUILD PLUTOVG_BUILD_STATIC _CRT_SECURE_NO_WARNINGS
+            LUNASVG_DISABLE_LOAD_SYSTEM_FONTS)
+target_compile_options(lunasvg PRIVATE /W0 $<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
+
+# --- shared options for our code -------------------------------------------
+add_library(previewer_options INTERFACE)
+target_compile_options(previewer_options INTERFACE /W4 /WX /permissive- /EHsc /Zc:__cplusplus /Zc:preprocessor /external:W0)
+target_compile_definitions(previewer_options INTERFACE
+    UNICODE _UNICODE NOMINMAX STRICT WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+if(PREVIEWER_ANALYZE)
+    target_compile_options(previewer_options INTERFACE
+        /analyze /analyze:external- /analyze:plugin EspXEngine.dll /WX-)
+endif()
+
+# --- previewer -------------------------------------------------------------
+add_library(previewer_core STATIC
+    src/core/file_type.cpp
+    src/core/graphics.cpp
+    src/core/preview_window.cpp
+    src/core/stream_reader.cpp
+    src/core/text_decode.cpp
+    src/core/theme.cpp
+    src/highlight/clike_lexer.cpp
+    src/highlight/css_lexer.cpp
+    src/highlight/html_lexer.cpp
+    src/highlight/lexer.cpp
+    src/views/image.cpp
+    src/views/markdown_document.cpp
+    src/views/markdown_view.cpp
+    src/views/message_view.cpp
+    src/views/svg_guard.cpp
+    src/views/svg_view.cpp
+    src/views/text_view.cpp
+    src/views/view_factory.cpp)
+target_include_directories(previewer_core PUBLIC src)
+target_link_libraries(previewer_core
+    PUBLIC previewer_options
+    PRIVATE md4c lunasvg d2d1 dwrite windowscodecs crypt32 shell32 user32 gdi32 uxtheme ole32 advapi32)
+
+add_library(previewer SHARED
+    src/shell/dll_main.cpp
+    src/shell/preview_handler.cpp
+    src/shell/registration.cpp
+    src/shell/previewer.def
+    src/shell/previewer.rc)
+target_link_libraries(previewer PRIVATE previewer_core ole32 advapi32 shell32 user32)
+
+add_executable(preview_host tools/preview_host.cpp)
+target_link_libraries(preview_host PRIVATE previewer_core ole32 user32 gdi32 shlwapi shell32 windowscodecs psapi advapi32)
+add_dependencies(preview_host previewer)
+
+include(CTest)
+add_executable(previewer_tests tests/tests.cpp src/shell/registration.cpp)
+target_link_libraries(previewer_tests PRIVATE previewer_core md4c advapi32 shell32 ole32)
+add_test(NAME previewer_tests COMMAND previewer_tests)
+
+install(TARGETS previewer RUNTIME DESTINATION .)
+install(TARGETS preview_host RUNTIME DESTINATION .)

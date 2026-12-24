@@ -1,0 +1,16 @@
+/* CSS sample */
+@import url(theme.css);
+
+:root {
+  --accent: #0969da;
+}
+
+.card > a:hover, #main li::before {
+  color: var(--accent);
+  margin: -1.5em auto 0 10px;
+  background: url("img.png") no-repeat !important;
+}
+
+@media (min-width: 600px) {
+  nav a:focus { transform: rotate(45deg) scale(1.2); }
+}

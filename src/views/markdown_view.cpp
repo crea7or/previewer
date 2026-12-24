@@ -1,0 +1,609 @@
+// Lays out and paints a MarkdownDocument.
+//
+// Blocks are measured top to bottom: the first screen at once, the rest in slices.
+// Only heights are kept. DirectWrite layouts exist for the visible blocks alone.
+
+#include "core/error.h"
+#include "views/image.h"
+#include "views/markdown_document.h"
+#include "views/views.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numeric>
+
+namespace previewer {
+namespace {
+
+constexpr float page_margin = 20.0F;
+constexpr float body_size = 14.0F;
+constexpr float code_size = 12.5F;
+constexpr std::array<float, 6> heading_sizes{26.0F, 21.0F, 18.0F, 16.0F, 14.0F, 13.0F};
+constexpr float code_padding = 10.0F;
+constexpr float cell_padding_x = 10.0F;
+constexpr float cell_padding_y = 5.0F;
+constexpr float min_text_width = 40.0F;
+constexpr float marker_gap = 8.0F;
+constexpr std::uint32_t measured_table_rows = 50;  // rows that decide the column widths
+
+[[nodiscard]] constexpr DWRITE_TEXT_ALIGNMENT to_dwrite(Alignment alignment) noexcept
+{
+    switch (alignment) {
+    case Alignment::center: return DWRITE_TEXT_ALIGNMENT_CENTER;
+    case Alignment::right: return DWRITE_TEXT_ALIGNMENT_TRAILING;
+    case Alignment::left: break;
+    }
+    return DWRITE_TEXT_ALIGNMENT_LEADING;
+}
+
+class MarkdownView final : public DocumentView {
+public:
+    MarkdownView(MarkdownDocument document, std::shared_ptr<Graphics> graphics)
+        : document_{std::move(document)}, graphics_{std::move(graphics)}, images_(document_.images.size())
+    {
+        const std::wstring body = L"Segoe UI";
+        body_format_ = graphics_->make_format(body, body_size, DWRITE_FONT_WEIGHT_NORMAL, 1.15F);
+        table_header_format_ = graphics_->make_format(body, body_size, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1.15F);
+        code_format_ = graphics_->make_format(graphics_->code_font(), code_size, DWRITE_FONT_WEIGHT_NORMAL, 1.15F);
+        for (std::size_t i = 0; i < heading_sizes.size(); ++i) {
+            heading_formats_[i] = graphics_->make_format(body, heading_sizes[i], DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        }
+        positions_.reserve(document_.blocks.size());
+    }
+
+    void attach_device(ID2D1RenderTarget& target, const BrushSet& brushes, const Theme&) override
+    {
+        detach_device();
+        target_ = &target;
+        brushes_ = brushes;
+    }
+    void detach_device() noexcept override
+    {
+        visible_.clear();
+        for (Image& image : images_) {
+            image.bitmap.Reset();
+        }
+        brushes_.reset();
+        target_.Reset();
+    }
+
+    [[nodiscard]] bool reflows_on_zoom() const noexcept override { return true; }
+
+    double layout(float width, float height, double y) override
+    {
+        if (width == width_) {
+            return y;
+        }
+        // Remember which block is at the top, and how far it is scrolled.
+        const std::size_t anchor = block_at(y);
+        double offset = 0.0;
+        if (y > 0.0 && anchor < positions_.size() && positions_[anchor].height > 0.0F) {
+            offset = (y - positions_[anchor].top) / static_cast<double>(positions_[anchor].height);
+        }
+        width_ = width;
+        positions_.clear();
+        visible_.clear();
+        table_columns_.assign(document_.tables.size(), {});
+
+        double new_y = 0.0;
+        if (y > 0.0 && anchor < document_.blocks.size()) {
+            measure_through(anchor);
+            new_y = positions_[anchor].top + offset * static_cast<double>(positions_[anchor].height);
+        }
+        lay_out_to(new_y + static_cast<double>(height));
+        return new_y;
+    }
+
+    [[nodiscard]] DocumentSize size() const noexcept override
+    {
+        const double bottom = measured_bottom();
+        const std::size_t left = document_.blocks.size() - positions_.size();
+        const double average = positions_.empty() ? 30.0 : bottom / static_cast<double>(positions_.size());
+        return {0.0, bottom + average * static_cast<double>(left) + static_cast<double>(page_margin)};
+    }
+
+    void lay_out_to(double bottom) override
+    {
+        while (!complete() && measured_bottom() < bottom) {
+            measure_next();
+        }
+    }
+
+    bool continue_layout(std::chrono::steady_clock::time_point deadline) override
+    {
+        while (!complete() && std::chrono::steady_clock::now() < deadline) {
+            measure_next();
+        }
+        return !complete();
+    }
+
+    void prepare(const Viewport& viewport) override
+    {
+        lay_out_to(viewport.bottom());
+        const std::size_t first = block_at(viewport.y);
+        std::size_t last = first;
+        while (last < positions_.size() && positions_[last].top < viewport.bottom()) {
+            ++last;
+        }
+        std::vector<VisibleBlock> next;
+        next.reserve(last - first);
+        for (std::size_t index = first; index < last; ++index) {
+            const bool cached = index >= first_visible_ && index - first_visible_ < visible_.size();
+            next.push_back(cached ? std::move(visible_[index - first_visible_]) : make_visible(index));
+        }
+        visible_ = std::move(next);
+        first_visible_ = first;
+    }
+
+    void paint(ID2D1RenderTarget& target, const Viewport& viewport) const override
+    {
+        if (!brushes_) {
+            return;
+        }
+        for (std::size_t i = 0; i < visible_.size(); ++i) {
+            const std::size_t index = first_visible_ + i;
+            const auto top = static_cast<float>(positions_[index].top - viewport.y);
+            paint_quotes(target, index, top);
+            paint_block(target, index, visible_[i], top);
+        }
+    }
+
+    [[nodiscard]] std::optional<LinkTarget> link_at(double x, double y) const override
+    {
+        const std::size_t index = block_at(y);
+        if (index < first_visible_ || index - first_visible_ >= visible_.size()) {
+            return std::nullopt;
+        }
+        const auto& cells = visible_[index - first_visible_].cells;
+        for (std::size_t i = 0; i < cells.size(); ++i) {
+            BOOL trailing = FALSE;
+            BOOL inside = FALSE;
+            DWRITE_HIT_TEST_METRICS hit{};
+            check(cells[i].layout->HitTestPoint(static_cast<float>(x - static_cast<double>(cells[i].x)),
+                                                static_cast<float>(y - positions_[index].top -
+                                                                   static_cast<double>(cells[i].y)),
+                                                &trailing, &inside, &hit));
+            if (inside == FALSE) {
+                continue;
+            }
+            for (const TextSpan& span : document_.blocks[index].cells[i].spans) {
+                if (span.link != no_index && hit.textPosition >= span.start &&
+                    hit.textPosition < span.start + span.length) {
+                    return to_target(document_.links[span.link]);
+                }
+            }
+        }
+        return std::nullopt;
+    }
+
+    double resolve(ScrollTarget target) override
+    {
+        measure_through(target.place);
+        return target.place < positions_.size() ? positions_[target.place].top : 0.0;
+    }
+
+private:
+    struct Position {
+        double top = 0.0;
+        float height = 0.0F;
+
+        [[nodiscard]] double bottom() const noexcept { return top + static_cast<double>(height); }
+    };
+    struct CellLayout {
+        ComPtr<IDWriteTextLayout> layout;
+        std::vector<D2D1_RECT_F> code_boxes;  // relative to the layout
+        float x = 0.0F;                       // page coordinates
+        float y = 0.0F;                       // relative to the block
+    };
+    struct VisibleBlock {
+        std::vector<CellLayout> cells;
+        ComPtr<IDWriteTextLayout> marker;
+    };
+    struct Image {
+        bool decoded = false;
+        DecodedImage source;
+        ComPtr<ID2D1Bitmap> bitmap;
+    };
+
+    // --- measuring ---------------------------------------------------------
+
+    [[nodiscard]] bool complete() const noexcept { return positions_.size() == document_.blocks.size(); }
+
+    [[nodiscard]] double measured_bottom() const noexcept
+    {
+        return positions_.empty() ? static_cast<double>(page_margin) : positions_.back().bottom();
+    }
+
+    // First measured block that ends below `y`.
+    [[nodiscard]] std::size_t block_at(double y) const noexcept
+    {
+        const auto found = std::ranges::upper_bound(positions_, y, {}, &Position::bottom);
+        return static_cast<std::size_t>(found - positions_.begin());
+    }
+
+    void measure_through(std::size_t index)
+    {
+        while (!complete() && positions_.size() <= index) {
+            measure_next();
+        }
+    }
+
+    void measure_next()
+    {
+        const std::size_t index = positions_.size();
+        const Block& block = document_.blocks[index];
+        const double top = measured_bottom() + static_cast<double>(block.space_before);
+        positions_.push_back(Position{top, measure(index)});
+    }
+
+    [[nodiscard]] float measure(std::size_t index)
+    {
+        const Block& block = document_.blocks[index];
+        switch (block.kind) {
+        case BlockKind::rule: return 1.0F;
+        case BlockKind::image: return image_size(block).height;
+        case BlockKind::code: {
+            const float padding = (block.continues ? 0.0F : code_padding) + (is_code_continued(index) ? 0.0F : code_padding);
+            return text_height(block, 0, text_width(block) - 2.0F * code_padding) + padding;
+        }
+        case BlockKind::table_row: {
+            const auto& columns = columns_of(block.table);
+            float height = 0.0F;
+            for (std::size_t i = 0; i < std::min(block.cells.size(), columns.size()); ++i) {
+                height = std::max(height, text_height(block, i, columns[i] - 2.0F * cell_padding_x));
+            }
+            return height + 2.0F * cell_padding_y;
+        }
+        case BlockKind::heading: return text_height(block, 0, text_width(block)) + (block.level <= 2 ? 6.0F : 0.0F);
+        case BlockKind::paragraph: break;
+        }
+        return text_height(block, 0, text_width(block));
+    }
+
+    [[nodiscard]] bool is_code_continued(std::size_t index) const noexcept
+    {
+        return index + 1 < document_.blocks.size() && document_.blocks[index + 1].kind == BlockKind::code &&
+               document_.blocks[index + 1].continues;
+    }
+
+    [[nodiscard]] float text_width(const Block& block) const noexcept
+    {
+        return std::max(min_text_width, width_ - 2.0F * page_margin - block.indent);
+    }
+
+    [[nodiscard]] float text_height(const Block& block, std::size_t cell, float width) const
+    {
+        return metrics_of(*make_text(block, cell, width).Get()).height;
+    }
+
+    [[nodiscard]] IDWriteTextFormat& format_of(const Block& block) const noexcept
+    {
+        switch (block.kind) {
+        case BlockKind::heading:
+            return *heading_formats_[std::clamp<std::size_t>(block.level, 1, heading_formats_.size()) - 1].Get();
+        case BlockKind::code: return *code_format_.Get();
+        case BlockKind::table_row: return block.header ? *table_header_format_.Get() : *body_format_.Get();
+        default: return *body_format_.Get();
+        }
+    }
+
+    // Layout with fonts but without colours, enough for measuring.
+    [[nodiscard]] ComPtr<IDWriteTextLayout> make_text(const Block& block, std::size_t cell, float width) const
+    {
+        const RichText& rich = block.cells[cell];
+        IDWriteTextFormat& format = format_of(block);
+        auto layout = graphics_->make_layout(rich.text, format, std::max(width, 1.0F));
+        check(layout->SetTextAlignment(to_dwrite(rich.alignment)));
+        for (const TextSpan& span : rich.spans) {
+            const DWRITE_TEXT_RANGE range{span.start, span.length};
+            if (span.style.bold) {
+                check(layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range));
+            }
+            if (span.style.italic) {
+                check(layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range));
+            }
+            if (span.style.strike) {
+                check(layout->SetStrikethrough(TRUE, range));
+            }
+            if (span.style.code) {
+                check(layout->SetFontFamilyName(graphics_->code_font().c_str(), range));
+                check(layout->SetFontSize(format.GetFontSize() * 0.9F, range));
+            }
+        }
+        return layout;
+    }
+
+    [[nodiscard]] const std::vector<float>& columns_of(std::uint32_t index)
+    {
+        std::vector<float>& columns = table_columns_[index];
+        if (!columns.empty()) {
+            return columns;
+        }
+        const Table& table = document_.tables[index];
+        const float available = text_width(document_.blocks[table.first_row]);
+        std::vector<float> natural(table.columns, 0.0F);
+        for (std::uint32_t row = 0; row < std::min(table.row_count, measured_table_rows); ++row) {
+            const Block& block = document_.blocks[table.first_row + row];
+            for (std::size_t i = 0; i < std::min(block.cells.size(), natural.size()); ++i) {
+                // Rounded up, or the text could wrap again at exactly its own width.
+                const auto metrics = metrics_of(*make_text(block, i, available).Get());
+                natural[i] = std::max(natural[i], std::ceil(metrics.width) + 1.0F + 2.0F * cell_padding_x);
+            }
+        }
+        columns = natural;
+        const float total = std::accumulate(natural.begin(), natural.end(), 0.0F);
+        if (total <= available) {
+            return columns;
+        }
+        // Too wide: columns keep a readable minimum and share the rest by need.
+        const float floor = std::min(70.0F, available / static_cast<float>(natural.size()));
+        float fixed = 0.0F;
+        float flexible = 0.0F;
+        for (const float width : natural) {
+            fixed += std::min(width, floor);
+            flexible += std::max(0.0F, width - floor);
+        }
+        const float share = flexible > 0.0F ? std::max(0.0F, available - fixed) / flexible : 0.0F;
+        for (float& width : columns) {
+            width = std::min(width, floor) + std::max(0.0F, width - floor) * share;
+        }
+        return columns;
+    }
+
+    [[nodiscard]] D2D1_SIZE_F image_size(const Block& block)
+    {
+        Image& image = images_[block.image];
+        if (!image.decoded) {
+            image.source = decode_base64_image(document_.images[block.image]);
+            image.decoded = true;
+        }
+        if (!image.source.pixels) {
+            return D2D1::SizeF(0.0F, 0.0F);
+        }
+        const float fit = std::min(1.0F, text_width(block) / image.source.width);
+        return D2D1::SizeF(image.source.width * fit, image.source.height * fit);
+    }
+
+    // --- preparing ---------------------------------------------------------
+
+    [[nodiscard]] VisibleBlock make_visible(std::size_t index)
+    {
+        const Block& block = document_.blocks[index];
+        VisibleBlock visible;
+        const float left = page_margin + block.indent;
+        switch (block.kind) {
+        case BlockKind::rule: break;
+        case BlockKind::image: prepare_bitmap(images_[block.image]); break;
+        case BlockKind::table_row: {
+            const auto& columns = columns_of(block.table);
+            float x = left;
+            for (std::size_t i = 0; i < std::min(block.cells.size(), columns.size()); ++i) {
+                visible.cells.push_back(
+                    make_cell(block, i, columns[i] - 2.0F * cell_padding_x, x + cell_padding_x, cell_padding_y));
+                x += columns[i];
+            }
+            break;
+        }
+        case BlockKind::code:
+            visible.cells.push_back(make_cell(block, 0, text_width(block) - 2.0F * code_padding, left + code_padding,
+                                              block.continues ? 0.0F : code_padding));
+            break;
+        case BlockKind::heading:
+        case BlockKind::paragraph: visible.cells.push_back(make_cell(block, 0, text_width(block), left, 0.0F)); break;
+        }
+        if (block.marker.kind == ListMarker::Kind::number) {
+            constexpr float marker_width = 60.0F;
+            visible.marker =
+                graphics_->make_layout(std::to_wstring(block.marker.number) + L".", *body_format_.Get(), marker_width);
+            check(visible.marker->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING));
+        }
+        return visible;
+    }
+
+    [[nodiscard]] CellLayout make_cell(const Block& block, std::size_t index, float width, float x, float y) const
+    {
+        CellLayout cell{.layout = make_text(block, index, width), .x = x, .y = y};
+        if (!brushes_) {
+            return cell;
+        }
+        const auto color = [&](ThemeColor value, std::uint32_t start, std::uint32_t length) {
+            check(cell.layout->SetDrawingEffect((*brushes_)[value], DWRITE_TEXT_RANGE{start, length}));
+        };
+        for (const Token& token : block.tokens) {
+            color(color_of(token.kind), token.start, token.length);
+        }
+        for (const TextSpan& span : block.cells[index].spans) {
+            if (span.link != no_index) {
+                color(ThemeColor::link, span.start, span.length);
+            } else if (span.style.muted) {
+                color(ThemeColor::muted, span.start, span.length);
+            }
+            if (span.style.code) {
+                add_code_boxes(cell, span);
+            }
+        }
+        return cell;
+    }
+
+    static void add_code_boxes(CellLayout& cell, const TextSpan& span)
+    {
+        UINT32 count = 0;
+        const HRESULT query =
+            cell.layout->HitTestTextRange(span.start, span.length, 0.0F, 0.0F, nullptr, 0, &count);
+        if (query != E_NOT_SUFFICIENT_BUFFER) {
+            check(query);
+            return;
+        }
+        std::vector<DWRITE_HIT_TEST_METRICS> hits(count);
+        check(cell.layout->HitTestTextRange(span.start, span.length, 0.0F, 0.0F, hits.data(), count, &count));
+        for (const auto& hit : hits) {
+            cell.code_boxes.push_back(
+                D2D1::RectF(hit.left - 2.0F, hit.top + 1.0F, hit.left + hit.width + 2.0F, hit.top + hit.height - 1.0F));
+        }
+    }
+
+    void prepare_bitmap(Image& image) const
+    {
+        if (target_ && image.source.pixels && !image.bitmap) {
+            check(target_->CreateBitmapFromWicBitmap(image.source.pixels.Get(), nullptr, &image.bitmap));
+        }
+    }
+
+    // --- painting ----------------------------------------------------------
+
+    void paint_quotes(ID2D1RenderTarget& target, std::size_t index, float top) const
+    {
+        const Block& block = document_.blocks[index];
+        const float bottom = top + positions_[index].height;
+        for (const QuoteBar& bar : block.quotes) {
+            const auto same_quote = [&bar](const QuoteBar& other) { return other.id == bar.id; };
+            const bool joined = index > 0 && std::ranges::any_of(document_.blocks[index - 1].quotes, same_quote);
+            const float left = page_margin + bar.x;
+            target.FillRectangle(D2D1::RectF(left, joined ? top - block.space_before : top, left + 3.0F, bottom),
+                                 (*brushes_)[bar.color]);
+        }
+    }
+
+    void paint_block(ID2D1RenderTarget& target, std::size_t index, const VisibleBlock& visible, float top) const
+    {
+        const Block& block = document_.blocks[index];
+        const float left = page_margin + block.indent;
+        const float right = left + text_width(block);
+        const float bottom = top + positions_[index].height;
+        const BrushSet& brushes = *brushes_;
+
+        switch (block.kind) {
+        case BlockKind::rule:
+            target.FillRectangle(D2D1::RectF(left, top, right, bottom), brushes[ThemeColor::border]);
+            break;
+        case BlockKind::code:
+            target.FillRectangle(D2D1::RectF(left, top, right, bottom), brushes[ThemeColor::code_background]);
+            break;
+        case BlockKind::heading:
+            if (block.level <= 2) {
+                target.FillRectangle(D2D1::RectF(left, bottom - 1.0F, right, bottom), brushes[ThemeColor::border]);
+            }
+            break;
+        case BlockKind::table_row: paint_table_grid(target, block, left, top, bottom); break;
+        case BlockKind::image:
+            if (const Image& image = images_[block.image]; image.bitmap) {
+                const float width = std::min(image.source.width, right - left);
+                target.DrawBitmap(image.bitmap.Get(), D2D1::RectF(left, top, left + width, bottom));
+            }
+            break;
+        case BlockKind::paragraph: break;
+        }
+
+        paint_marker(target, block, visible, left, top);
+        for (const CellLayout& cell : visible.cells) {
+            const float y = top + cell.y;
+            for (const D2D1_RECT_F& box : cell.code_boxes) {
+                target.FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(cell.x + box.left, y + box.top, cell.x + box.right, y + box.bottom),
+                                      3.0F, 3.0F),
+                    brushes[ThemeColor::code_background]);
+            }
+            target.DrawTextLayout(D2D1::Point2F(cell.x, y), cell.layout.Get(), brushes[block.color],
+                                  D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        }
+    }
+
+    void paint_table_grid(ID2D1RenderTarget& target, const Block& block, float left, float top, float bottom) const
+    {
+        const BrushSet& brushes = *brushes_;
+        const auto& columns = table_columns_[block.table];
+        const float right = std::accumulate(columns.begin(), columns.end(), left);
+        if (block.header) {
+            target.FillRectangle(D2D1::RectF(left, top, right, bottom), brushes[ThemeColor::table_header]);
+        }
+        ID2D1SolidColorBrush* border = brushes[ThemeColor::border];
+        const auto line = [&](float x0, float y0, float x1, float y1) {
+            target.FillRectangle(D2D1::RectF(x0, y0, x1, y1), border);
+        };
+        if (!block.continues) {
+            line(left, top, right, top + 1.0F);
+        }
+        line(left, bottom - 1.0F, right, bottom);
+        float x = left;
+        line(x, top, x + 1.0F, bottom);
+        for (const float width : columns) {
+            x += width;
+            line(x - 1.0F, top, x, bottom);
+        }
+    }
+
+    void paint_marker(ID2D1RenderTarget& target, const Block& block, const VisibleBlock& visible, float left,
+                      float top) const
+    {
+        const BrushSet& brushes = *brushes_;
+        const float right = left - marker_gap;
+        const float middle = top + body_size * 0.76F;
+        switch (block.marker.kind) {
+        case ListMarker::Kind::none: break;
+        case ListMarker::Kind::bullet:
+            target.FillEllipse(D2D1::Ellipse(D2D1::Point2F(right - 3.0F, middle), 2.5F, 2.5F),
+                               brushes[ThemeColor::text]);
+            break;
+        case ListMarker::Kind::number: {
+            const float width = visible.marker->GetMaxWidth();
+            target.DrawTextLayout(D2D1::Point2F(right - width, top), visible.marker.Get(), brushes[ThemeColor::text]);
+            break;
+        }
+        case ListMarker::Kind::unchecked:
+        case ListMarker::Kind::checked: {
+            const auto box = D2D1::RoundedRect(D2D1::RectF(right - 12.0F, middle - 6.0F, right, middle + 6.0F), 2.0F,
+                                               2.0F);
+            if (block.marker.kind == ListMarker::Kind::unchecked) {
+                target.DrawRoundedRectangle(box, brushes[ThemeColor::muted]);
+                break;
+            }
+            target.FillRoundedRectangle(box, brushes[ThemeColor::link]);
+            const D2D1_POINT_2F knee = D2D1::Point2F(right - 7.0F, middle + 3.0F);
+            ID2D1SolidColorBrush* tick = brushes[ThemeColor::background];
+            target.DrawLine(D2D1::Point2F(right - 9.5F, middle + 0.5F), knee, tick, 1.6F);
+            target.DrawLine(knee, D2D1::Point2F(right - 2.5F, middle - 3.0F), tick, 1.6F);
+            break;
+        }
+        }
+    }
+
+    // --- links -------------------------------------------------------------
+
+    [[nodiscard]] std::optional<LinkTarget> to_target(const std::wstring& url) const
+    {
+        if (!url.starts_with(L'#')) {
+            return LinkTarget{url};
+        }
+        const auto name = std::wstring_view{url}.substr(1);
+        const auto found = std::ranges::find(document_.anchors, name, &Anchor::name);
+        return found == document_.anchors.end() ? std::nullopt
+                                                : std::optional<LinkTarget>{ScrollTarget{found->block}};
+    }
+
+    MarkdownDocument document_;
+    std::shared_ptr<Graphics> graphics_;
+    ComPtr<IDWriteTextFormat> body_format_;
+    ComPtr<IDWriteTextFormat> table_header_format_;
+    ComPtr<IDWriteTextFormat> code_format_;
+    std::array<ComPtr<IDWriteTextFormat>, heading_sizes.size()> heading_formats_;
+
+    float width_ = 0.0F;
+    std::vector<Position> positions_;  // of the blocks measured so far
+    std::vector<std::vector<float>> table_columns_;
+    std::vector<Image> images_;
+
+    ComPtr<ID2D1RenderTarget> target_;
+    std::optional<BrushSet> brushes_;
+    std::vector<VisibleBlock> visible_;
+    std::size_t first_visible_ = 0;
+};
+
+}  // namespace
+
+std::unique_ptr<DocumentView> make_markdown_view(std::wstring text, std::shared_ptr<Graphics> graphics)
+{
+    return std::make_unique<MarkdownView>(parse_markdown(text), std::move(graphics));
+}
+
+}  // namespace previewer

@@ -1,0 +1,252 @@
+// Source code with line numbers. Only the visible rows ever get a text layout,
+// so opening a file costs little more than finding its line breaks.
+
+#include "core/error.h"
+#include "highlight/lexer.h"
+#include "views/views.h"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace previewer {
+namespace {
+
+constexpr float font_size = 13.0F;
+constexpr float padding = 8.0F;
+constexpr unsigned tab_columns = 4;
+// Longer lines (minified files) continue on extra rows: DirectWrite is slow on huge layouts.
+constexpr unsigned max_row_columns = 1000;
+
+[[nodiscard]] constexpr bool is_wide(wchar_t ch) noexcept
+{
+    return ch >= 0x1100 && !(ch >= 0xDC00 && ch <= 0xDFFF) && !(ch >= 0x2000 && ch < 0x2E80);
+}
+
+class TextView final : public DocumentView {
+public:
+    TextView(std::wstring text, Language language, bool truncated, std::shared_ptr<Graphics> graphics)
+        : text_{std::move(text)}, language_{language}, graphics_{std::move(graphics)},
+          format_{graphics_->make_format(graphics_->code_font(), font_size)},
+          number_format_{graphics_->make_format(graphics_->code_font(), font_size)}
+    {
+        if (truncated) {
+            text_ += L"\n\n[The file is too large. Only its beginning is shown.]";
+        }
+        measure_font();
+        index_lines();
+    }
+
+    void attach_device(ID2D1RenderTarget&, const BrushSet& brushes, const Theme&) override
+    {
+        brushes_ = brushes;
+        rows_cache_.clear();
+    }
+    void detach_device() noexcept override
+    {
+        rows_cache_.clear();
+        brushes_.reset();
+    }
+
+    double layout(float, float, double y) override { return y; }
+
+    [[nodiscard]] DocumentSize size() const noexcept override
+    {
+        return {static_cast<double>(gutter_width_ + 2.0F * padding + static_cast<float>(widest_row_) * column_width_),
+                static_cast<double>(rows_.size()) * row_height() + 2.0 * static_cast<double>(padding)};
+    }
+
+    void prepare(const Viewport& viewport) override
+    {
+        const double top = std::max(0.0, viewport.y - static_cast<double>(padding));
+        const double bottom = std::max(0.0, viewport.bottom() - static_cast<double>(padding));
+        const auto first = std::min(rows_.size(), static_cast<std::size_t>(top / row_height()));
+        const auto last = std::min(rows_.size(), static_cast<std::size_t>(std::ceil(bottom / row_height())));
+
+        std::vector<CachedRow> next;
+        next.reserve(last - first);
+        for (std::size_t row = first; row < last; ++row) {
+            const bool cached = row >= first_cached_ && row - first_cached_ < rows_cache_.size();
+            next.push_back(cached ? std::move(rows_cache_[row - first_cached_]) : make_row(row));
+        }
+        rows_cache_ = std::move(next);
+        first_cached_ = first;
+    }
+
+    void paint(ID2D1RenderTarget& target, const Viewport& viewport) const override
+    {
+        if (!brushes_) {
+            return;
+        }
+        const auto x = static_cast<float>(static_cast<double>(gutter_width_ + padding) - viewport.x);
+        const auto y_of = [&](std::size_t index) {
+            return static_cast<float>(static_cast<double>(padding) +
+                                      static_cast<double>(first_cached_ + index) * row_height() - viewport.y);
+        };
+        for (std::size_t i = 0; i < rows_cache_.size(); ++i) {
+            target.DrawTextLayout(D2D1::Point2F(x, y_of(i)), rows_cache_[i].text.Get(), (*brushes_)[ThemeColor::text],
+                                  D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        }
+        // The gutter stays in place and covers text scrolled sideways.
+        target.FillRectangle(D2D1::RectF(0.0F, 0.0F, gutter_width_, viewport.height),
+                             (*brushes_)[ThemeColor::background]);
+        for (std::size_t i = 0; i < rows_cache_.size(); ++i) {
+            if (rows_cache_[i].number) {
+                target.DrawTextLayout(D2D1::Point2F(0.0F, y_of(i)), rows_cache_[i].number.Get(),
+                                      (*brushes_)[ThemeColor::muted]);
+            }
+        }
+    }
+
+private:
+    struct Row {
+        std::uint32_t start = 0;
+        std::uint32_t length = 0;
+        std::uint32_t line = 0;
+    };
+    struct CachedRow {
+        ComPtr<IDWriteTextLayout> text;
+        ComPtr<IDWriteTextLayout> number;  // null on continuation rows
+    };
+
+    [[nodiscard]] double row_height() const noexcept { return static_cast<double>(row_height_); }
+
+    void measure_font()
+    {
+        constexpr std::wstring_view sample = L"0000000000";
+        const auto metrics = metrics_of(*graphics_->make_layout(sample, *format_.Get(), 1.0e6F).Get());
+        column_width_ = metrics.width / static_cast<float>(sample.size());
+        row_height_ = std::ceil(metrics.height * 1.1F);
+        for (IDWriteTextFormat* format : {format_.Get(), number_format_.Get()}) {
+            check(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+            // Fixed spacing keeps rows aligned when a fallback font is taller.
+            check(format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, row_height_, row_height_ * 0.78F));
+        }
+        check(format_->SetIncrementalTabStop(column_width_ * static_cast<float>(tab_columns)));
+        check(number_format_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING));
+    }
+
+    void index_lines()
+    {
+        const auto size = static_cast<std::uint32_t>(text_.size());
+        std::uint32_t row_start = 0;
+        std::uint32_t line = 0;
+        unsigned columns = 0;
+        line_starts_.push_back(0);
+
+        const auto end_row = [&](std::uint32_t end) {
+            rows_.push_back(Row{row_start, end - row_start, line});
+            widest_row_ = std::max(widest_row_, columns);
+            columns = 0;
+        };
+        for (std::uint32_t i = 0; i < size; ++i) {
+            const wchar_t ch = text_[i];
+            if (ch == L'\n') {
+                end_row(i);
+                row_start = i + 1;
+                line_starts_.push_back(row_start);
+                ++line;
+                continue;
+            }
+            if (columns >= max_row_columns && !(ch >= 0xDC00 && ch <= 0xDFFF)) {
+                end_row(i);
+                row_start = i;
+            }
+            columns += ch == L'\t' ? tab_columns - columns % tab_columns : is_wide(ch) ? 2U : 1U;
+        }
+        if (row_start < size || rows_.empty()) {
+            end_row(size);
+        } else {
+            line_starts_.pop_back();  // the last line break ends the file, it starts no line
+        }
+        line_starts_.push_back(size + 1);  // lets line_range() treat the last line like any other
+        line_states_.push_back(LexState{});
+
+        const auto digits = std::to_wstring(line_count()).size();
+        gutter_width_ = static_cast<float>(std::max<std::size_t>(digits, 3) + 2) * column_width_;
+    }
+
+    [[nodiscard]] std::size_t line_count() const noexcept { return line_starts_.size() - 1; }
+
+    [[nodiscard]] LineRange line_range(std::size_t line) const noexcept
+    {
+        return {line_starts_[line], std::min<std::size_t>(line_starts_[line + 1] - 1, text_.size())};
+    }
+
+    // Tokens of a line. The last result is kept because long lines cover many rows.
+    [[nodiscard]] const std::vector<Token>& tokens_of(std::size_t line)
+    {
+        if (tokens_line_ == line) {
+            return tokens_;
+        }
+        tokens_line_ = line_count();  // not valid while we work
+        while (line_states_.size() <= line) {
+            tokens_.clear();
+            const std::size_t known = line_states_.size() - 1;
+            line_states_.push_back(lex_line(language_, text_, line_range(known), line_states_[known], tokens_));
+        }
+        tokens_.clear();
+        const LexState next = lex_line(language_, text_, line_range(line), line_states_[line], tokens_);
+        if (line_states_.size() == line + 1) {
+            line_states_.push_back(next);
+        }
+        tokens_line_ = line;
+        return tokens_;
+    }
+
+    [[nodiscard]] CachedRow make_row(std::size_t index)
+    {
+        const Row row = rows_[index];
+        CachedRow cached;
+        cached.text = graphics_->make_layout(std::wstring_view{text_}.substr(row.start, row.length), *format_.Get(),
+                                             1.0e6F);
+        if (brushes_ && language_ != Language::plain) {
+            const auto& tokens = tokens_of(row.line);
+            const std::uint32_t row_end = row.start + row.length;
+            auto token = std::ranges::upper_bound(tokens, row.start, {},
+                                                  [](const Token& t) { return t.start + t.length; });
+            for (; token != tokens.end() && token->start < row_end; ++token) {
+                const std::uint32_t begin = std::max(token->start, row.start);
+                const std::uint32_t end = std::min(token->start + token->length, row_end);
+                check(cached.text->SetDrawingEffect((*brushes_)[color_of(token->kind)],
+                                                    DWRITE_TEXT_RANGE{begin - row.start, end - begin}));
+            }
+        }
+        if (row.start == line_starts_[row.line]) {
+            const auto number = std::to_wstring(row.line + 1);
+            cached.number = graphics_->make_layout(number, *number_format_.Get(), gutter_width_ - column_width_);
+        }
+        return cached;
+    }
+
+    std::wstring text_;
+    Language language_;
+    std::shared_ptr<Graphics> graphics_;
+    ComPtr<IDWriteTextFormat> format_;
+    ComPtr<IDWriteTextFormat> number_format_;
+    float column_width_ = 0.0F;
+    float row_height_ = 0.0F;
+    float gutter_width_ = 0.0F;
+
+    std::vector<Row> rows_;
+    std::vector<std::uint32_t> line_starts_;  // one more entry than lines
+    unsigned widest_row_ = 0;
+
+    std::vector<LexState> line_states_;  // state at the start of each line lexed so far
+    std::vector<Token> tokens_;
+    std::size_t tokens_line_ = static_cast<std::size_t>(-1);
+
+    std::optional<BrushSet> brushes_;
+    std::vector<CachedRow> rows_cache_;
+    std::size_t first_cached_ = 0;
+};
+
+}  // namespace
+
+std::unique_ptr<DocumentView> make_text_view(std::wstring text, Language language, bool truncated,
+                                             std::shared_ptr<Graphics> graphics)
+{
+    return std::make_unique<TextView>(std::move(text), language, truncated, std::move(graphics));
+}
+
+}  // namespace previewer

@@ -1,0 +1,184 @@
+// Per-user registration under HKEY_CURRENT_USER; no administrator rights needed.
+// A handler that already owns an extension is remembered and put back on removal.
+
+#include "shell/registration.h"
+
+#include "core/error.h"
+#include "core/file_type.h"
+#include "shell/class_ids.h"
+
+#include <shlobj.h>
+
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <type_traits>
+
+namespace previewer {
+namespace {
+
+constexpr wchar_t classes_key[] = L"Software\\Classes\\";
+constexpr wchar_t handler_list_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers";
+constexpr wchar_t preview_handler_category[] = L"{8895b1c6-b41f-4c1c-a562-0d564250836f}";
+constexpr wchar_t prevhost_app_id[] = L"{6d2b5079-2f0b-48dd-ab7f-97cec514d30b}";  // 64-bit prevhost.exe
+constexpr wchar_t previous_value[] = L"PreviewerReplaced";
+
+struct KeyCloser {
+    void operator()(HKEY key) const noexcept { ::RegCloseKey(key); }
+};
+using UniqueKey = std::unique_ptr<std::remove_pointer_t<HKEY>, KeyCloser>;
+
+void check_registry(LSTATUS status)
+{
+    check(HRESULT_FROM_WIN32(static_cast<unsigned long>(status)));
+}
+
+[[nodiscard]] UniqueKey create_key(const std::wstring& path)
+{
+    HKEY key = nullptr;
+    check_registry(::RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, 0, KEY_READ | KEY_WRITE, nullptr,
+                                     &key, nullptr));
+    return UniqueKey{key};
+}
+
+[[nodiscard]] UniqueKey open_key(const std::wstring& path) noexcept
+{
+    HKEY key = nullptr;
+    ::RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_READ | KEY_WRITE, &key);
+    return UniqueKey{key};
+}
+
+void set_text(HKEY key, const wchar_t* name, std::wstring_view value)
+{
+    const std::wstring text{value};
+    check_registry(::RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(text.c_str()),
+                                    static_cast<DWORD>((text.size() + 1) * sizeof(wchar_t))));
+}
+
+[[nodiscard]] std::optional<std::wstring> get_text(HKEY key, const wchar_t* name)
+{
+    DWORD size = 0;
+    if (::RegGetValueW(key, nullptr, name, RRF_RT_REG_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS) {
+        return std::nullopt;
+    }
+    std::wstring text(size / sizeof(wchar_t), L'\0');
+    if (::RegGetValueW(key, nullptr, name, RRF_RT_REG_SZ, nullptr, text.data(), &size) != ERROR_SUCCESS) {
+        return std::nullopt;
+    }
+    text.resize(size / sizeof(wchar_t));
+    while (!text.empty() && text.back() == L'\0') {
+        text.pop_back();
+    }
+    return text;
+}
+
+[[nodiscard]] bool is_ours(std::wstring_view id) noexcept
+{
+    for (const HandlerClass& handler : handler_classes) {
+        if (::CompareStringOrdinal(id.data(), static_cast<int>(id.size()), handler.id_text, -1, TRUE) == CSTR_EQUAL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void delete_key_if_empty(const std::wstring& path) noexcept
+{
+    DWORD subkeys = 0;
+    DWORD values = 0;
+    const UniqueKey key = open_key(path);
+    if (key &&
+        ::RegQueryInfoKeyW(key.get(), nullptr, nullptr, nullptr, &subkeys, nullptr, nullptr, &values, nullptr, nullptr,
+                           nullptr, nullptr) == ERROR_SUCCESS &&
+        subkeys == 0 && values == 0) {
+        ::RegDeleteKeyExW(HKEY_CURRENT_USER, path.c_str(), KEY_WOW64_64KEY, 0);
+    }
+}
+
+void register_class(const HandlerClass& handler, const std::wstring& dll_path)
+{
+    const std::wstring path = std::wstring{classes_key} + L"CLSID\\" + handler.id_text;
+    const UniqueKey class_key = create_key(path);
+    set_text(class_key.get(), nullptr, handler.name);
+    set_text(class_key.get(), L"DisplayName", handler.name);
+    set_text(class_key.get(), L"AppID", prevhost_app_id);
+
+    const UniqueKey server_key = create_key(path + L"\\InprocServer32");
+    set_text(server_key.get(), nullptr, dll_path);
+    set_text(server_key.get(), L"ThreadingModel", L"Apartment");
+
+    set_text(create_key(handler_list_key).get(), handler.id_text, handler.name);
+}
+
+void register_extension(const FileType& type)
+{
+    const std::wstring path =
+        std::wstring{classes_key} + std::wstring{type.extension} + L"\\ShellEx\\" + preview_handler_category;
+    const UniqueKey key = create_key(path);
+    if (const auto current = get_text(key.get(), nullptr); current && !current->empty() && !is_ours(*current)) {
+        set_text(key.get(), previous_value, *current);
+    }
+    set_text(key.get(), nullptr, class_for(type.kind).id_text);
+}
+
+void unregister_extension(const FileType& type)
+{
+    const std::wstring extension = std::wstring{classes_key} + std::wstring{type.extension};
+    const std::wstring shell_ex = extension + L"\\ShellEx";
+    const std::wstring path = shell_ex + L"\\" + preview_handler_category;
+    {
+        const UniqueKey key = open_key(path);
+        if (!key) {
+            return;
+        }
+        const auto current = get_text(key.get(), nullptr);
+        if (!current || !is_ours(*current)) {
+            return;  // someone else took over since
+        }
+        if (const auto previous = get_text(key.get(), previous_value)) {
+            set_text(key.get(), nullptr, *previous);
+            ::RegDeleteValueW(key.get(), previous_value);
+        } else {
+            ::RegDeleteValueW(key.get(), nullptr);
+        }
+    }
+    delete_key_if_empty(path);
+    delete_key_if_empty(shell_ex);
+    delete_key_if_empty(extension);
+}
+
+void notify_shell() noexcept
+{
+    ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+}
+
+}  // namespace
+
+void register_handlers(const std::wstring& dll_path)
+{
+    for (const HandlerClass& handler : handler_classes) {
+        register_class(handler, dll_path);
+    }
+    for (const FileType& type : supported_file_types()) {
+        register_extension(type);
+    }
+    notify_shell();
+}
+
+void unregister_handlers()
+{
+    for (const FileType& type : supported_file_types()) {
+        unregister_extension(type);
+    }
+    const UniqueKey list = open_key(handler_list_key);
+    for (const HandlerClass& handler : handler_classes) {
+        if (list) {
+            ::RegDeleteValueW(list.get(), handler.id_text);
+        }
+        const std::wstring path = std::wstring{classes_key} + L"CLSID\\" + handler.id_text;
+        ::RegDeleteTreeW(HKEY_CURRENT_USER, path.c_str());
+    }
+    notify_shell();
+}
+
+}  // namespace previewer
