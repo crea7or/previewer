@@ -13,7 +13,7 @@ using SharedContent = std::shared_ptr<const FileContent>;  // of the preview and
 [[nodiscard]] Preview show_text(Language language, const SharedContent& content, const FormatText& format_text,
                                 const std::shared_ptr<Graphics>& graphics)
 {
-    auto text = decode_text(content->bytes);
+    auto text = decode_text(content->bytes, content->truncated);
     if (!text) {
         return Preview{.view = make_hex_view(content->bytes, content->truncated, graphics)};
     }
@@ -26,8 +26,8 @@ using SharedContent = std::shared_ptr<const FileContent>;  // of the preview and
     }
     // Keep the bytes, not the text: they need half the memory and most users never look at the source.
     return Preview{.view = std::move(view), .make_source = [language, content, graphics] {
-                       return make_text_view(decode_text(content->bytes).value_or(std::wstring{}), language,
-                                             content->truncated, graphics);
+                       return make_text_view(decode_text(content->bytes, content->truncated).value_or(std::wstring{}),
+                                             language, content->truncated, graphics);
                    }};
 }
 

@@ -43,7 +43,7 @@ template <std::size_t Size>
     return Encoding::binary;
 }
 
-// Drops a UTF-8 sequence cut in half by the size limit.
+// Drops a UTF-8 sequence cut in half.
 [[nodiscard]] Bytes trim_partial_utf8(Bytes bytes) noexcept
 {
     const std::size_t longest = std::min<std::size_t>(bytes.size(), 3);
@@ -89,6 +89,23 @@ template <std::size_t Size>
     return text;
 }
 
+[[nodiscard]] std::optional<std::wstring> convert_narrow(Bytes bytes, bool truncated)
+{
+    const Bytes whole = trim_partial_utf8(bytes);
+    if (auto text = convert(whole, CP_UTF8, MB_ERR_INVALID_CHARS)) {
+        if (whole.size() == bytes.size() || truncated) {
+            return text;
+        }
+        // A complete file that ends in half a character. Other UTF-8 in it, as in a log that was cut, tells
+        // that this is damage and not an ANSI character.
+        if (std::ranges::any_of(whole, [](std::byte value) { return value >= std::byte{0x80}; })) {
+            *text += L'\xFFFD';
+            return text;
+        }
+    }
+    return convert(bytes, CP_ACP, 0);
+}
+
 void normalize_line_ends(std::wstring& text)
 {
     const auto first = text.find(L'\r');
@@ -109,7 +126,7 @@ void normalize_line_ends(std::wstring& text)
     text.resize(out);
 }
 
-[[nodiscard]] std::optional<std::wstring> decode_raw(Bytes bytes)
+[[nodiscard]] std::optional<std::wstring> decode_raw(Bytes bytes, bool truncated)
 {
     if (starts_with(bytes, std::array<unsigned char, 3>{0xEF, 0xBB, 0xBF})) {
         return convert(bytes.subspan(3), CP_UTF8, 0);
@@ -130,17 +147,14 @@ void normalize_line_ends(std::wstring& text)
     case Encoding::narrow:
         break;
     }
-    if (auto text = convert(trim_partial_utf8(bytes), CP_UTF8, MB_ERR_INVALID_CHARS)) {
-        return text;
-    }
-    return convert(bytes, CP_ACP, 0);
+    return convert_narrow(bytes, truncated);
 }
 
 }  // namespace
 
-std::optional<std::wstring> decode_text(std::span<const std::byte> bytes)
+std::optional<std::wstring> decode_text(std::span<const std::byte> bytes, bool truncated)
 {
-    auto text = decode_raw(bytes);
+    auto text = decode_raw(bytes, truncated);
     if (text) {
         normalize_line_ends(*text);
     }

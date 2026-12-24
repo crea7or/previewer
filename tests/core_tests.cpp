@@ -22,14 +22,25 @@ namespace {
 
 void test_decoding()
 {
-    CHECK(decode_text(bytes_of("a\r\nb\rc\n")) == L"a\nb\nc\n");
-    CHECK(decode_text(bytes_of("\xEF\xBB\xBF\xD0\x9F")) == L"\x041F");
-    CHECK(decode_text(bytes_of("\xFF\xFEh\0i\0"s)) == L"hi");
-    CHECK(decode_text(bytes_of("\xFE\xFF\0h\0i"s)) == L"hi");
-    CHECK(decode_text(bytes_of("h\0e\0l\0l\0o\0"s)) == L"hello");
-    CHECK(decode_text(bytes_of("ok\xD0")) == L"ok");  // cut in the middle of a character
-    CHECK(!decode_text(bytes_of("\x7F""ELF\0\0\0\1\2\0\0\0\0"s)));
-    CHECK(decode_text({}) == L"");
+    const auto decode = [](std::string_view text) { return decode_text(bytes_of(text), false); };
+    CHECK(decode("a\r\nb\rc\n") == L"a\nb\nc\n");
+    CHECK(decode("\xEF\xBB\xBF\xD0\x9F") == L"\x041F");
+    CHECK(decode("\xFF\xFEh\0i\0"s) == L"hi");
+    CHECK(decode("\xFE\xFF\0h\0i"s) == L"hi");
+    CHECK(decode("h\0e\0l\0l\0o\0"s) == L"hello");
+    CHECK(!decode("\x7F""ELF\0\0\0\1\2\0\0\0\0"s));
+    CHECK(decode("") == L"");
+    CHECK(decode("\xEF\xBB\xBF") == L"");
+
+    // Half a character at the end: cut by our limit, ANSI, or a damaged file.
+    CHECK(decode_text(bytes_of("ok\xD0"), true) == L"ok");
+    CHECK(decode_text(bytes_of("\xD0\x9F\xE2\x82"), true) == L"\x041F");
+    const auto ansi = decode("Caf\xE9");
+    CHECK(ansi && ansi->size() == 4 && ansi->starts_with(L"Caf"));
+    CHECK(decode("\xE9").value_or(L"").size() == 1);
+    CHECK(decode("\xD0\x9F\xD0") == L"\x041F\xFFFD");
+    CHECK(decode("\xD0\x9F\xE2\x82") == L"\x041F\xFFFD");
+    CHECK(decode("\xD0\x9F\xE2\x82\xAC") == L"\x041F\x20AC");
 }
 
 void test_streams()

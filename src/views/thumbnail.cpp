@@ -32,7 +32,7 @@ void finish(PictureProcess& process)
     if (kind == PictureKind::image) {
         return std::string{reinterpret_cast<const char*>(content.data()), content.size()};
     }
-    const auto text = decode_text(content);
+    const auto text = decode_text(content, false);
     if (!text) {
         throw HResultError{E_FAIL};
     }

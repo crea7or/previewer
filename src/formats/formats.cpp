@@ -44,8 +44,11 @@ FileType recognize_type(const FileType& type, ByteSource& file)
     if (found == formats.end() || *found == type.format) {
         return type;
     }
-    if (!type.format->is_binary() && decode_text(read_start(file, type.format->max_bytes).bytes)) {
-        return type;
+    if (!type.format->is_binary()) {
+        const FileContent start = read_start(file, type.format->max_bytes);
+        if (decode_text(start.bytes, start.truncated)) {
+            return type;
+        }
     }
     return FileType{.format = *found, .name = type.name};
 }
