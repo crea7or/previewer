@@ -2,14 +2,17 @@
 
 #include "tests/test.h"
 #include "core/graphics.h"
+#include "core/page.h"
 #include "formats/format.h"
 #include "views/json_format.h"
 #include "views/markdown_document.h"
 #include "views/table_document.h"
 #include "views/views.h"
 
+#include <algorithm>
 #include <chrono>
 #include <random>
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -131,6 +134,51 @@ void test_large_markdown()
     const Preview source = preview_of(L"a.md", large);
     CHECK(source.view && !source.make_source);  // the source itself
     CHECK(source.view->text().size() == large.size());
+}
+
+// Every match in a table can be seen: not in the cut part of a cell, below the search box or beside the window.
+void test_matches_in_tables()
+{
+    const std::wstring filler(150, L'm');
+    std::wstring rows = L"id\t" + filler + L"needle" + filler + L"\tneedle\n";
+    for (int i = 0; i < 60; ++i) {
+        rows += std::to_wstring(i) + L"\t" + (i % 3 == 0 ? L"needle " : L"") + filler + filler + filler + L"needle" +
+                (i % 2 == 0 ? filler + L" needle" : std::wstring{}) + L"\tlast needle\n";
+    }
+    rows += L"60\t" + filler + filler + L"\xD83D\xDE00needle\tneedle";
+    for (const LONG width : {300, 650}) {
+        for (const LONG height : {120, 400}) {
+            const Surface surface{.size = {width, height}, .dpi_scale = 1.0F};
+            Page page{make_table_view(rows, L'\t', false, Graphics::shared()), 1.0F};
+            DocumentView& view = *page.view();
+            CHECK(view.header_height() > 0.0F);
+            page.lay_out(surface);
+            page.set_covered(42.0F);
+            const std::wstring text{view.text()};
+            std::vector<std::size_t> matches;
+            for (std::size_t at = text.find(L"needle"); at != std::wstring::npos; at = text.find(L"needle", at + 1)) {
+                matches.push_back(at);
+            }
+            CHECK(matches.size() == 2 + 20 + 60 + 30 + 60 + 2);
+            const auto check_match = [&](std::size_t match) {
+                page.reveal(surface, {match, match + 6});
+                view.prepare(page.viewport(surface));
+                const DocumentRect begin = view.locate(match);
+                const DocumentRect end = view.locate(match + 6);
+                const double top = begin.y - page.y();
+                CHECK(top >= 42.0 - 0.01 && top + static_cast<double>(begin.height) <= static_cast<double>(height));
+                CHECK(begin.x >= page.x() && end.x > begin.x + 20.0 && end.x <= page.x() + static_cast<double>(width));
+                // What is there is the match, and not the ellipsis at the end of the cell.
+                for (std::size_t i = 0; i < 6; ++i) {
+                    const DocumentRect place = view.locate(match + i);
+                    CHECK(view.position_at(place.x + static_cast<double>(place.width) * 0.3, place.y + 5.0) == match + i);
+                }
+            };
+            std::ranges::for_each(matches, check_match);
+            std::ranges::for_each(matches | std::views::reverse, check_match);
+            CHECK(view.text() == text);
+        }
+    }
 }
 
 // Without anything to show, the source is better than an empty page.
@@ -303,6 +351,7 @@ void run_document_tests()
     test_large_markdown();
     test_markdown_autolinks();
     test_blank_markdown();
+    test_matches_in_tables();
     test_tables();
     test_json_format();
     test_json_strings();

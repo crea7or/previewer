@@ -330,12 +330,13 @@ bool PreviewWindow::open_search(const std::wstring& query)
     search_origin_ = selected.begin;
     if (selected.empty()) {  // from the first line that can be seen
         const auto header = static_cast<double>(page_.view()->header_height());
-        search_origin_ = page_.view()->position_at(page_.x(), page_.y() + header);
+        search_origin_ = page_.y() > 0.0 ? page_.view()->position_at(page_.x(), page_.y() + header) : 0;
         select(search_origin_, search_origin_);
     }
     if (!search_bar_) {
         search_bar_ = std::make_unique<SearchBar>(window_, theme_, surface_.dpi_scale);
         search_bar_->place(surface_.size, surface_.dpi_scale);
+        page_.set_covered(SearchBar::bottom);
     }
     search_bar_->set_query(initial);
     search_bar_->focus();
@@ -351,6 +352,10 @@ void PreviewWindow::close_search()
 {
     search_bar_.reset();
     search_.clear_matches();
+    if (page_.view()) {
+        page_.set_covered(0.0F);
+        scroll_to(page_.x(), page_.y());
+    }
     focus();
     invalidate();
 }
@@ -395,7 +400,7 @@ bool PreviewWindow::go_to_match(bool forward)
 void PreviewWindow::show_match(TextRange match)
 {
     select(match.begin, match.end);
-    page_.reveal(surface_, match, search_bar_ ? SearchBar::bottom / page_.zoom() : 0.0F);
+    page_.reveal(surface_, match);
     page_moved();
 }
 

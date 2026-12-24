@@ -115,7 +115,7 @@ public:
             measure_block(anchor);
             y = top_of(anchor) + offset * static_cast<double>(heights_[anchor]);
         } else {
-            y = 0.0;
+            y = std::min(y, 0.0);
         }
         return lay_out_at(y, height);
     }
@@ -136,7 +136,7 @@ public:
         while (index < heights_.size() && top_of(index) <= y + length) {
             measure_block(index++);
         }
-        return index == heights_.size() && size().height < y + length ? lay_out_end(length) : y;
+        return y > 0.0 && index == heights_.size() && size().height < y + length ? lay_out_end(length) : y;
     }
 
     double settle(double y) override

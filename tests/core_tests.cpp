@@ -177,11 +177,27 @@ void test_page()
     CHECK(page.word_at(16) == (TextRange{14, 19}) && page.word_at(0) == (TextRange{0, 3}));
 
     page.scroll_to(surface, 0.0, 0.0);
-    page.reveal(surface, {5000, 5003}, 0.0F);
+    page.reveal(surface, {5000, 5003});
     const double y = page.y();
     CHECK(y < 10'000.0 && y + 50.0 >= 10'020.0);
-    page.reveal(surface, {5000, 5003}, 0.0F);
+    page.reveal(surface, {5000, 5003});
     CHECK(page.y() == y);  // already there
+
+    // Something covers the top 42 DIPs, as the search box does. Every line can still get below it.
+    for (const float zoom : {1.0F, 0.5F}) {
+        page.set_zoom(surface, zoom, {});
+        page.set_covered(42.0F);
+        const double covered = 42.0 / static_cast<double>(zoom);
+        const Surface larger{.size = {200, 200}, .dpi_scale = 2.0F};
+        for (const std::size_t line : {0, 1, 2, 500, 998, 999, 0}) {
+            page.reveal(larger, {line * 10, line * 10 + 3});
+            const double top = static_cast<double>(line) * 20.0 - page.y();
+            CHECK(top >= covered - 0.5 && top + 20.0 <= 100.0 / static_cast<double>(zoom) + 0.5);
+        }
+        page.set_covered(0.0F);
+        page.scroll_to(larger, page.x(), page.y());
+        CHECK(page.y() == 0.0);
+    }
 
     const Page empty;
     CHECK(!empty.has_text() && empty.selected_text().empty() && !empty.link_under(surface, {}));

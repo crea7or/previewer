@@ -96,8 +96,8 @@ public:
     // keeps the content now at `y` at the top.
     virtual double layout(float width, float height, double y) = 0;
 
-    // Height of a header that stays in place and covers the top of the viewport. For position_at()
-    // it is always at the top of the document.
+    // Height of the first rows if they stay in view when the rest is scrolled up. For position_at() and
+    // locate() they are always at the top of the document.
     [[nodiscard]] virtual float header_height() const noexcept { return 0.0F; }
 
     // True if the layout width shrinks as the user zooms in (text that wraps).
@@ -138,6 +138,9 @@ public:
     {
         return std::nullopt;
     }
+
+    // The user goes to this text. A view that cuts long texts shows the part with it.
+    virtual void show_part([[maybe_unused]] TextRange range) {}
 
     // Where the character at an offset is shown. An estimate if that part is not laid out yet.
     [[nodiscard]] virtual DocumentRect locate([[maybe_unused]] std::size_t position) { return {}; }

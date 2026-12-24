@@ -200,6 +200,7 @@ void PreviewWindow::relayout()
     if (!page_.view() || surface_.size.cx <= 0 || surface_.size.cy <= 0) {
         return;
     }
+    page_.set_covered(search_bar_ ? SearchBar::bottom : 0.0F);
     page_.lay_out(surface_);
     page_moved();
     ::SetTimer(window_, layout_timer, USER_TIMER_MINIMUM, nullptr);

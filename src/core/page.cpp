@@ -44,7 +44,7 @@ bool Page::settle(const Surface& surface)
         // Not on whole pixels: rounding again and again would let the page drift away.
         const Viewport view = viewport(surface);
         const double last = view_->size().height - static_cast<double>(view.height);
-        y_ = std::clamp(settled, 0.0, std::max(0.0, last));
+        y_ = std::clamp(settled, -covered(), std::max(0.0, last));
     }
     return y_ != settled;
 }
@@ -55,42 +55,43 @@ void Page::scroll_to(const Surface& surface, double x, double y)
     const Viewport view = viewport(surface);
     y = view_->lay_out_at(y, view.height);
     const DocumentSize size = view_->size();
-    const auto clamp_and_snap = [pixels = static_cast<double>(view.scale)](double value, double limit) {
-        return std::round(std::clamp(value, 0.0, std::max(0.0, limit)) * pixels) / pixels;
+    const auto clamp_and_snap = [pixels = static_cast<double>(view.scale)](double value, double first, double last) {
+        return std::round(std::clamp(value, first, std::max(0.0, last)) * pixels) / pixels;
     };
-    x_ = clamp_and_snap(x, size.width - static_cast<double>(view.width));
-    y_ = clamp_and_snap(y, size.height - static_cast<double>(view.height));
+    x_ = clamp_and_snap(x, 0.0, size.width - static_cast<double>(view.width));
+    y_ = clamp_and_snap(y, -covered(), size.height - static_cast<double>(view.height));
 }
 
-void Page::reveal(const Surface& surface, TextRange range, float covered)
+void Page::reveal(const Surface& surface, TextRange range)
 {
+    view_->show_part(range);
     // The first place can be an estimate. It is exact as soon as that part has been in view.
     constexpr int attempts = 3;
     for (int i = 0; i < attempts; ++i) {
         const double x = x_;
         const double y = y_;
-        reveal_once(surface, range, covered);
+        reveal_once(surface, range);
         if (x_ == x && y_ == y) {
             break;
         }
     }
 }
 
-void Page::reveal_once(const Surface& surface, TextRange range, float covered)
+void Page::reveal_once(const Surface& surface, TextRange range)
 {
     const DocumentRect place = view_->locate(range.begin);
     const DocumentRect end = view_->locate(range.end);
     const Viewport view = viewport(surface);
     const double width = static_cast<double>(view.width);
     const double height = static_cast<double>(view.height);
-    const double top = static_cast<double>(std::max(view_->header_height(), covered));
+    const double top = std::max(static_cast<double>(view_->header_height()), covered());
     constexpr double left_side = 80.0;  // room for the line numbers
     constexpr double right_side = 16.0;
     const double right = std::max(place.x, end.x) + right_side;  // a wrapped match can end further left
 
     double y = y_;
     if (place.y < y + top || place.y + static_cast<double>(place.height) > view.bottom()) {
-        y = place.y - height / 3.0;
+        y = place.y - std::max(height / 3.0, top);
     }
     double x = x_;
     if (place.x < x + std::min(left_side, width / 4.0) || right > x + width) {
@@ -135,7 +136,7 @@ std::size_t Page::position_under(const Surface& surface, POINT point) const
 {
     const double pixels = static_cast<double>(scale(surface));
     const double y = point.y / pixels;
-    const bool on_header = y < static_cast<double>(view_->header_height());
+    const bool on_header = y_ > 0.0 && y < static_cast<double>(view_->header_height());
     return view_->position_at(x_ + point.x / pixels, on_header ? y : y_ + y);
 }
 

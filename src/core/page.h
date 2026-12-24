@@ -47,8 +47,11 @@ public:
     // Keeps the place after the view has changed sizes. Returns true if something else is in view now.
     bool settle(const Surface& surface);
 
-    // Scrolls only as far as needed. `covered` is the height at the top that something else hides.
-    void reveal(const Surface& surface, TextRange range, float covered);
+    // The height at the top that something else hides, without zoom. The page can go down that far.
+    void set_covered(float height) noexcept { covered_ = height; }
+
+    // Scrolls only as far as needed.
+    void reveal(const Surface& surface, TextRange range);
 
     // Keeps the point of the document under the anchor in place. Returns false if nothing changes.
     bool set_zoom(const Surface& surface, float zoom, POINT anchor);
@@ -73,11 +76,13 @@ public:
     [[nodiscard]] std::wstring selected_text() const;
 
 private:
-    void reveal_once(const Surface& surface, TextRange range, float covered);
+    void reveal_once(const Surface& surface, TextRange range);
+    [[nodiscard]] double covered() const noexcept { return static_cast<double>(covered_ / zoom_); }
 
     std::unique_ptr<DocumentView> view_;
     double x_ = 0.0;
-    double y_ = 0.0;
+    double y_ = 0.0;  // negative if something covers the top
+    float covered_ = 0.0F;
     bool at_end_ = false;  // scroll_to_end() was the last move
     float zoom_ = 1.0F;
     std::size_t anchor_ = 0;

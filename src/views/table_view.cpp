@@ -85,9 +85,10 @@ public:
             fill(0.0F, bottom - 1.0F, right, bottom, ThemeColor::table_header);
         }
         const float body_bottom = row_top(table_.row_count());
+        const float header_top = std::max(0.0F, row_top(0));  // the page can be below something that covers its top
         for (std::size_t column = cells_.first_column; column <= cells_.last_column; ++column) {
             const float x = column_left(column);
-            fill(x - 1.0F, 0.0F, x, std::min(viewport.height, body_bottom), ThemeColor::table_header);
+            fill(x - 1.0F, header_top, x, std::min(viewport.height, body_bottom), ThemeColor::table_header);
         }
 
         // The row numbers and the column names stay in place and cover what scrolls below them.
@@ -101,12 +102,13 @@ public:
                                   brushes[ThemeColor::muted]);
         }
         if (table_.has_header) {
-            fill(0.0F, 0.0F, viewport.width, row_height_, ThemeColor::table_header);
-            target.PushAxisAlignedClip(D2D1::RectF(gutter_width_, 0.0F, viewport.width, row_height_),
+            const float header_bottom = header_top + row_height_;
+            fill(0.0F, header_top, viewport.width, header_bottom, ThemeColor::table_header);
+            target.PushAxisAlignedClip(D2D1::RectF(gutter_width_, header_top, viewport.width, header_bottom),
                                        D2D1_ANTIALIAS_MODE_ALIASED);
             paint_row(target, highlights, 0);
             target.PopAxisAlignedClip();
-            fill(0.0F, row_height_ - 1.0F, viewport.width, row_height_, ThemeColor::border);
+            fill(0.0F, header_bottom - 1.0F, viewport.width, header_bottom, ThemeColor::border);
         }
     }
 
@@ -131,30 +133,35 @@ public:
         }
         const std::size_t cell = table_.rows[row] + column;
         const double left = static_cast<double>(gutter_width_ + cell_padding) + column_starts_[column];
-        const std::size_t offset = offset_at(*layout_of(row, column).Get(), static_cast<float>(x - left), 0.0F);
+        const std::size_t offset =
+            first_shown(cell) + offset_at(*layout_of(row, column).Get(), static_cast<float>(x - left), 0.0F);
         return table_.cells[cell] + std::min(offset, table_.cell(cell).size());
+    }
+
+    // Only this cell shows another part than its start.
+    void show_part(TextRange range) override
+    {
+        const auto [cell, row, column] = place_of(range.begin);
+        const std::size_t first = first_with(range, cell, row, column);
+        if (cell != moved_cell_ || first != moved_first_) {
+            moved_cell_ = cell;
+            moved_first_ = first;
+            cells_ = {};
+        }
     }
 
     [[nodiscard]] DocumentRect locate(std::size_t position) override
     {
-        const auto last_start = [](const std::vector<std::uint32_t>& starts, std::size_t value) {
-            const auto next = std::upper_bound(starts.begin(), starts.end() - 1, value);
-            return static_cast<std::size_t>(next - starts.begin()) - 1;  // the first one is 0
-        };
-        const std::size_t cell = last_start(table_.cells, position);
-        const std::size_t row = last_start(table_.rows, cell);
-        const std::size_t column = cell - table_.rows[row];
+        const auto [cell, row, column] = place_of(position);
         float x = 0.0F;
         float y = 0.0F;
         DWRITE_HIT_TEST_METRICS hit{};
-        const std::size_t offset = std::min(position - table_.cells[cell], shown_text(cell).size());
+        const std::size_t inside = position - table_.cells[cell];
+        const std::size_t offset =
+            std::min(inside - std::min(inside, first_shown(cell)), shown_text(cell).size());
         check(layout_of(row, column)->HitTestTextPosition(static_cast<UINT32>(offset), FALSE, &x, &y, &hit));
-        // The column names are always in view, so any place in view will do for them.
-        const double top = row < first_row_
-                               ? view_.y + static_cast<double>(view_.height / 2.0F)
-                               : static_cast<double>(row) * static_cast<double>(row_height_);
-        return {static_cast<double>(gutter_width_ + cell_padding + x) + column_starts_[column], top, hit.width,
-                row_height_};
+        return {static_cast<double>(gutter_width_ + cell_padding + x) + column_starts_[column],
+                static_cast<double>(row) * static_cast<double>(row_height_), hit.width, row_height_};
     }
 
 private:
@@ -171,6 +178,23 @@ private:
 
         [[nodiscard]] std::size_t width() const noexcept { return last_column - first_column; }
     };
+
+    struct Place {
+        std::size_t cell = 0;
+        std::size_t row = 0;
+        std::size_t column = 0;
+    };
+
+    [[nodiscard]] Place place_of(std::size_t position) const noexcept
+    {
+        const auto last_start = [](const std::vector<std::uint32_t>& starts, std::size_t value) {
+            const auto next = std::upper_bound(starts.begin(), starts.end() - 1, value);
+            return static_cast<std::size_t>(next - starts.begin()) - 1;  // the first one is 0
+        };
+        const std::size_t cell = last_start(table_.cells, position);
+        const std::size_t row = last_start(table_.rows, cell);
+        return {cell, row, cell - table_.rows[row]};
+    }
 
     void make_formats()
     {
@@ -267,18 +291,66 @@ private:
         return static_cast<float>(static_cast<double>(row) * static_cast<double>(row_height_) - view_.y);
     }
 
+    [[nodiscard]] std::size_t first_shown(std::size_t cell) const noexcept
+    {
+        return cell == moved_cell_ ? moved_first_ : 0;
+    }
+
     // Very long cells are cut anyway, so spare DirectWrite the rest.
     [[nodiscard]] std::wstring_view shown_text(std::size_t cell) const noexcept
     {
-        return table_.cell(cell).substr(0, max_cell_characters);
+        return table_.cell(cell).substr(first_shown(cell), max_cell_characters);
+    }
+
+    [[nodiscard]] float text_width(std::size_t column) const noexcept
+    {
+        return static_cast<float>(column_starts_[column + 1] - column_starts_[column]) - 2.0F * cell_padding;
+    }
+
+    // Where a cell has to start for a match in it to be in view. 0 if it is in view anyway.
+    [[nodiscard]] std::size_t first_with(TextRange match, std::size_t cell, std::size_t row, std::size_t column) const
+    {
+        constexpr std::size_t most_before = 200;
+        constexpr float ellipsis = 16.0F;  // enough room for one
+        const std::wstring_view text = table_.cell(cell);
+        const std::size_t begin = std::min(match.begin - table_.cells[cell], text.size());
+        const std::size_t end = std::min({match.end - table_.cells[cell], text.size(), begin + most_before});
+
+        // Laid out without a limit, to see how far to the right the match is.
+        const std::size_t start = begin - std::min(begin, most_before);
+        IDWriteTextFormat& format = row < first_row_ ? *header_format_.Get() : *format_.Get();
+        const auto layout = graphics_->make_layout(text.substr(start, 2 * most_before), format, 1.0e6F);
+        const auto x_of = [&](std::size_t offset) {
+            float x = 0.0F;
+            float y = 0.0F;
+            DWRITE_HIT_TEST_METRICS hit{};
+            check(layout->HitTestTextPosition(static_cast<UINT32>(offset - start), FALSE, &x, &y, &hit));
+            return x;
+        };
+        const float width = text_width(column);
+        const float room = std::max(width - ellipsis, 0.0F);
+        const bool all_fits = start + 2 * most_before >= text.size() &&
+                              metrics_of(*layout.Get()).widthIncludingTrailingWhitespace <= width;
+        if (begin == 0 || (start == 0 && (all_fits || x_of(end) <= room))) {
+            return 0;
+        }
+        const float left = std::max(x_of(begin) - width / 3.0F, x_of(end) - room + ellipsis);
+        std::size_t first = left < x_of(begin) ? start + offset_at(*layout.Get(), left, 0.0F) : begin;
+        // An ellipsis takes the place of the first character.
+        first = std::clamp<std::size_t>(first, 1, begin) - 1;
+        const bool cuts_pair = text[first + 1] >= 0xDC00 && text[first + 1] <= 0xDFFF;
+        return first + (cuts_pair ? 1 : 0);
     }
 
     [[nodiscard]] Layout make_cell(std::size_t row, std::size_t column) const
     {
-        const auto width = static_cast<float>(column_starts_[column + 1] - column_starts_[column]);
-        auto layout = graphics_->make_layout(shown_text(table_.rows[row] + column),
-                                             row < first_row_ ? *header_format_.Get() : *format_.Get(),
-                                             width - 2.0F * cell_padding);
+        const std::size_t cell = table_.rows[row] + column;
+        std::wstring text{shown_text(cell)};
+        if (first_shown(cell) > 0 && !text.empty()) {
+            text.front() = L'\x2026';
+        }
+        auto layout = graphics_->make_layout(text, row < first_row_ ? *header_format_.Get() : *format_.Get(),
+                                             text_width(column));
         if (is_number_column_[column]) {
             check(layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING));
         }
@@ -322,7 +394,7 @@ private:
 
     void paint_row(ID2D1RenderTarget& target, const Highlights& highlights, std::size_t row) const
     {
-        const float top = row < first_row_ ? 0.0F : row_top(row);
+        const float top = row < first_row_ ? std::max(0.0F, row_top(row)) : row_top(row);
         const std::size_t end = std::min<std::size_t>(cells_.last_column, table_.cell_count(row));
         for (std::size_t column = cells_.first_column; column < end; ++column) {
             const Layout* const layout = cached(row, column);
@@ -331,7 +403,8 @@ private:
             }
             const std::size_t cell = table_.rows[row] + column;
             const auto origin = D2D1::Point2F(column_left(column) + cell_padding, top);
-            const TextRange piece{table_.cells[cell], table_.cells[cell] + shown_text(cell).size()};
+            const std::size_t start = table_.cells[cell] + first_shown(cell);
+            const TextRange piece{start, start + shown_text(cell).size()};
             paint_highlights(target, *brushes_, highlights, *layout->Get(), piece, origin);
             target.DrawTextLayout(origin, layout->Get(), (*brushes_)[ThemeColor::text],
                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
@@ -353,6 +426,8 @@ private:
     std::optional<BrushSet> brushes_;
     Viewport view_;  // of the last prepare()
     Cells cells_;
+    std::size_t moved_cell_ = 0;  // starts with an ellipsis if moved_first_ is not 0
+    std::size_t moved_first_ = 0;
 };
 
 }  // namespace
