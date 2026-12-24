@@ -1,7 +1,8 @@
 # Working on Previewer
 
-Rules for people and coding agents. What the product does is in [README.md](README.md), the libraries it
-uses are in [third_party/README.md](third_party/README.md).
+Rules for people and coding agents. What the product does is in [README.md](README.md), how it is
+built and how to add a format in [ARCHITECTURE.md](ARCHITECTURE.md), the libraries it uses in
+[third_party/README.md](third_party/README.md).
 
 ## Third-party libraries
 
@@ -31,6 +32,8 @@ Previewer opens files that nobody has checked, inside a Windows process. A libra
   exceptions out of COM methods, and give the result of a slow step later instead of waiting.
 - Every input has limits on size, time and memory. A damaged file gives the source, a hex view or a
   message, never a crash or an empty window.
+- Everything that is known about a format is in its file in `src\formats\`. Nothing else looks at
+  extensions or limits of a format. Keep to the layers in ARCHITECTURE.md.
 - Give every new format or feature a test, a file in `samples\` where it helps, and a line in the README.
 
 ## Build and test

@@ -120,6 +120,9 @@ To see a preview without installing it:
 
 `preview_host` loads the DLL as Explorer does; run it without arguments for all options.
 
+[ARCHITECTURE.md](ARCHITECTURE.md) shows how the program is built and how to add a format,
+[AGENTS.md](AGENTS.md) has the rules for changes.
+
 ## License
 
 [MIT](LICENSE). Previewer contains [md4c, lunasvg, plutovg and bcdec](third_party/README.md); their licence
