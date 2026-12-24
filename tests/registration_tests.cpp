@@ -5,6 +5,8 @@
 #include "formats/format.h"
 #include "shell/registration.h"
 
+#include <sddl.h>
+
 #include <array>
 #include <string>
 
@@ -45,14 +47,24 @@ private:
     HKEY root_ = nullptr;
 };
 
+// Leaves the rights to read and to delete.
+void protect_key(const std::wstring& path)
+{
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    REQUIRE(::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;KRSD;;;WD)", SDDL_REVISION_1, &descriptor,
+                                                                   nullptr) != FALSE);
+    HKEY key = nullptr;
+    CHECK(::RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, WRITE_DAC, &key) == ERROR_SUCCESS);
+    CHECK(::RegSetKeySecurity(key, DACL_SECURITY_INFORMATION, descriptor) == ERROR_SUCCESS);
+    ::RegCloseKey(key);
+    ::LocalFree(descriptor);
+}
+
 void test_registration()
 {
     ScratchRegistry scratch;
     const HKEY root = scratch.root();
-    CHECK(root != nullptr);
-    if (root == nullptr) {
-        return;
-    }
+    REQUIRE(root != nullptr);
     const auto category = [](const std::wstring& extension) {
         return L"Software\\Classes\\" + extension + L"\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}";
     };
@@ -85,11 +97,7 @@ void test_registration()
     ::RegSetKeyValueW(root, thumbnail(L".psd").c_str(), nullptr, REG_SZ, other.c_str(),
                       static_cast<DWORD>((other.size() + 1) * sizeof(wchar_t)));
 
-    const bool is_isolated = scratch.enter();
-    CHECK(is_isolated);
-    if (!is_isolated) {
-        return;  // or this would change the programs of the user
-    }
+    REQUIRE(scratch.enter());  // or this would change the programs of the user
     register_handlers(L"C:\\x\\previewer.dll");
     register_handlers(L"C:\\x\\previewer.dll");  // twice: must not take itself for a previous handler
     const std::wstring markdown = read(category(L".md"));
@@ -107,7 +115,14 @@ void test_registration()
     CHECK(read(thumbnail(L".psd")) == thumbnails);
     CHECK(!exists(thumbnail(L".md")));
     CHECK(read(L"Software\\Classes\\CLSID\\" + thumbnails + L"\\InprocServer32") == L"C:\\x\\previewer.dll");
-    unregister_handlers();
+
+    // One key that cannot be changed: the error is reported, but everything else is still removed.
+    protect_key(category(L".cpp"));
+    CHECK(guarded(unregister_handlers) == E_ACCESSDENIED);
+    CHECK(!read(category(L".cpp")).empty() && !exists(L"Software\\Classes\\.svg"));
+    CHECK(!exists(L"Software\\Classes\\CLSID\\" + markdown));
+    ::RegDeleteTreeW(root, L"Software\\Classes\\.cpp");
+    CHECK(guarded(unregister_handlers) == S_OK);  // nothing left is no error
     scratch.leave();
 
     CHECK(read(category(L".md")) == other);

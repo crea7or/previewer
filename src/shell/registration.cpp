@@ -59,6 +59,14 @@ void check_registry(LSTATUS status)
     check(HRESULT_FROM_WIN32(static_cast<unsigned long>(status)));
 }
 
+// Removing what is not there is no error.
+void check_unless_missing(LSTATUS status)
+{
+    if (status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND) {
+        check_registry(status);
+    }
+}
+
 [[nodiscard]] UniqueKey create_key(const std::wstring& path)
 {
     HKEY key = nullptr;
@@ -67,10 +75,11 @@ void check_registry(LSTATUS status)
     return UniqueKey{key};
 }
 
-[[nodiscard]] UniqueKey open_key(const std::wstring& path) noexcept
+// Null if there is no such key.
+[[nodiscard]] UniqueKey open_key(const std::wstring& path)
 {
     HKEY key = nullptr;
-    ::RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_READ | KEY_WRITE, &key);
+    check_unless_missing(::RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_READ | KEY_WRITE, &key));
     return UniqueKey{key};
 }
 
@@ -107,7 +116,7 @@ void set_text(HKEY key, const wchar_t* name, std::wstring_view value)
            std::ranges::any_of(handler_classes, [&is](const HandlerClass& handler) { return is(handler.id_text); });
 }
 
-void delete_key_if_empty(const std::wstring& path) noexcept
+void delete_key_if_empty(const std::wstring& path)
 {
     DWORD subkeys = 0;
     DWORD values = 0;
@@ -116,7 +125,7 @@ void delete_key_if_empty(const std::wstring& path) noexcept
         ::RegQueryInfoKeyW(key.get(), nullptr, nullptr, nullptr, &subkeys, nullptr, nullptr, &values, nullptr, nullptr,
                            nullptr, nullptr) == ERROR_SUCCESS &&
         subkeys == 0 && values == 0) {
-        ::RegDeleteKeyExW(HKEY_CURRENT_USER, path.c_str(), KEY_WOW64_64KEY, 0);
+        check_unless_missing(::RegDeleteKeyExW(HKEY_CURRENT_USER, path.c_str(), KEY_WOW64_64KEY, 0));
     }
 }
 
@@ -167,9 +176,9 @@ void unregister_type(std::wstring_view name, const wchar_t* category)
         }
         if (const auto previous = get_text(key.get(), previous_value)) {
             set_text(key.get(), nullptr, *previous);
-            ::RegDeleteValueW(key.get(), previous_value);
+            check_unless_missing(::RegDeleteValueW(key.get(), previous_value));
         } else {
-            ::RegDeleteValueW(key.get(), nullptr);
+            check_unless_missing(::RegDeleteValueW(key.get(), nullptr));
         }
     }
     delete_key_if_empty(path);
@@ -180,7 +189,7 @@ void unregister_type(std::wstring_view name, const wchar_t* category)
 void unregister_class(const wchar_t* id)
 {
     const std::wstring path = std::wstring{classes_key} + L"CLSID\\" + id;
-    ::RegDeleteTreeW(HKEY_CURRENT_USER, path.c_str());
+    check_unless_missing(::RegDeleteTreeW(HKEY_CURRENT_USER, path.c_str()));
 }
 
 void notify_shell() noexcept
@@ -214,22 +223,29 @@ void register_handlers(const std::wstring& dll_path)
 
 void unregister_handlers()
 {
-    for_each_extension([](const Format&, std::wstring_view extension) {
-        unregister_type(extension, preview_handler_category);
-        unregister_type(extension, thumbnail_category);
+    HRESULT first_error = S_OK;
+    const auto attempt = [&first_error](auto action) {
+        const HRESULT result = guarded(action);
+        first_error = SUCCEEDED(first_error) ? result : first_error;
+    };
+    for_each_extension([&attempt](const Format&, std::wstring_view extension) {
+        attempt([extension] { unregister_type(extension, preview_handler_category); });
+        attempt([extension] { unregister_type(extension, thumbnail_category); });
     });
     for (const std::wstring_view name : script_classes) {
-        unregister_type(name, preview_handler_category);
+        attempt([name] { unregister_type(name, preview_handler_category); });
     }
-    const UniqueKey list = open_key(handler_list_key);
     for (const HandlerClass& handler : handler_classes) {
-        if (list) {
-            ::RegDeleteValueW(list.get(), handler.id_text);
-        }
-        unregister_class(handler.id_text);
+        attempt([&handler] {
+            if (const UniqueKey list = open_key(handler_list_key)) {
+                check_unless_missing(::RegDeleteValueW(list.get(), handler.id_text));
+            }
+        });
+        attempt([&handler] { unregister_class(handler.id_text); });
     }
-    unregister_class(thumbnail_class_text);
+    attempt([] { unregister_class(thumbnail_class_text); });
     notify_shell();
+    check(first_error);
 }
 
 }  // namespace previewer
