@@ -593,7 +593,10 @@ private:
         };
         while (images_.done() <= block.image && left().count() > 0 && images_.advance(left())) {
         }
-        patience_ = std::max(left(), std::chrono::milliseconds{0});
+        // After one wait in vain there must be no other. It could finish this image, whose block has the height of
+        // its caption by then, and only poll() corrects that.
+        const bool is_done = images_.done() > block.image;
+        patience_ = is_done ? std::max(left(), std::chrono::milliseconds{0}) : std::chrono::milliseconds{0};
 
         const DecodedImage& image = images_[block.image];
         if (image.empty()) {
