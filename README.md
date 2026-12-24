@@ -33,7 +33,7 @@ The programs are not signed, so Windows may ask for confirmation.
 
 **Update:** run `unregister.cmd`, replace the files, run `register.cmd`. **Remove or move:** run
 `unregister.cmd` first; it restores the previews you had before. If files are in use, close the preview
-pane and end `prevhost.exe` in Task Manager.
+pane and end `prevhost.exe` in Task Manager; for thumbnails, close the folder windows.
 
 ## Supported files
 
@@ -89,7 +89,7 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
   5 seconds or 768 MB show their source. Text in a drawing cannot be selected; press `S` for the source.
 - DDS: the largest level of the first texture is shown. PSD: the finished picture that Photoshop saves with
   "Maximize compatibility", not the single layers; Lab colours and 32-bit channels are not supported.
-- Images can have up to 100 million pixels and 256 MB.
+- Images can have up to 100 million pixels and 256 MB, for a thumbnail 64 MB.
 - Of a binary file, the first megabyte is shown.
 - `.ts` is also a video format. Video files get a short notice instead of a preview.
 

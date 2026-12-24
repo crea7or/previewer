@@ -30,8 +30,11 @@ an untrusted SVG could otherwise read local files or connect to a UNC share) and
 PNG, JPEG and GIF of at most 8192 pixels a side.
 
 bcdec is unchanged. It allocates nothing and works on blocks of 8 or 16 bytes. Checked before it was added:
-2.3 million damaged images with AddressSanitizer, and textures of 8192 pixels a side: 0.5 to 1 second, 3 seconds for BC6H.
-It rounds the transparency of BC3 down (upstream issue 24), at most one step of 255.
+
+- 2.3 million damaged images with AddressSanitizer: no errors
+- 65,536 random blocks of each format against the software renderer of Direct3D: the same for BC6H and BC7,
+  within half a step of 255 for BC4 and BC5, and within two steps for BC1 to BC3
+- textures of 8192 pixels a side: 0.5 to 1 second, 3 seconds for BC6H
 
 bcdec, lunasvg and plutovg are linked only into `previewer_svg.exe`, never into the DLL. That process has
 5 seconds per request, 768 MB of memory, and no access to windows or child processes.
