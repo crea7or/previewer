@@ -288,6 +288,11 @@ public:
         if (y < top_of(index) || document_.blocks[index].cells.empty()) {
             return pieces_[piece].start;
         }
+        if (shows_picture(document_.blocks[index])) {
+            const DocumentRect place = picture_place(index);
+            const bool behind = x > place.x + static_cast<double>(place.width) / 2.0;
+            return pieces_[piece].start + (behind ? document_.blocks[index].cells.front().text.size() : 0);
+        }
         const VisibleBlock block = visible_block(index);
         const auto left = static_cast<float>(x);
         std::size_t cell = 0;
@@ -311,6 +316,9 @@ public:
         }
         const auto next = std::ranges::upper_bound(pieces_, position, {}, &Piece::start);
         const Piece& piece = *std::prev(next);  // the first piece starts at 0
+        if (shows_picture(document_.blocks[piece.block])) {
+            return picture_place(piece.block);
+        }
         const VisibleBlock block = visible_block(piece.block);
         if (piece.cell >= block.cells.size()) {
             return {};
@@ -357,6 +365,19 @@ private:
     {
         const bool cached = index >= first_visible_ && index - first_visible_ < visible_.size();
         return cached ? visible_[index - first_visible_] : make_visible(index);
+    }
+
+    // Or else its caption.
+    [[nodiscard]] bool shows_picture(const Block& block) const noexcept
+    {
+        return block.kind == BlockKind::image && !images_[block.image].empty();
+    }
+
+    [[nodiscard]] DocumentRect picture_place(std::size_t index) const noexcept
+    {
+        const Block& block = document_.blocks[index];
+        return {static_cast<double>(page_margin + block.indent), top_of(index),
+                std::min(images_[block.image].size.width, text_width(block)), heights_[index]};
     }
 
     // --- measuring ---------------------------------------------------------
@@ -576,7 +597,7 @@ private:
     // In place of a picture that is not ready or cannot be shown.
     [[nodiscard]] ComPtr<IDWriteTextLayout> make_alternative(const Block& block) const
     {
-        const std::wstring& text = document_.images[block.image].alternative;
+        const std::wstring& text = block.cells.front().text;
         return graphics_->make_layout(text.empty() ? std::wstring_view{L"Picture"} : std::wstring_view{text},
                                       *body_format_.Get(), text_width(block));
     }
@@ -711,6 +732,7 @@ private:
             if (ID2D1Bitmap* const bitmap = bitmaps_[block.image].Get(); bitmap != nullptr) {
                 const float width = std::min(images_[block.image].size.width, right - left);
                 target.DrawBitmap(bitmap, D2D1::RectF(left, top, left + width, bottom));
+                paint_picture_highlight(target, index, D2D1::RectF(left, top, left + width, bottom), highlights);
             }
             break;
         case BlockKind::paragraph: break;
@@ -736,6 +758,24 @@ private:
             }
             target.DrawTextLayout(D2D1::Point2F(cell.x, y), cell.layout.Get(), brushes[block.color],
                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        }
+    }
+
+    // A frame, as the caption with the match or selection is not in view.
+    void paint_picture_highlight(ID2D1RenderTarget& target, std::size_t index, const D2D1_RECT_F& place,
+                                 const Highlights& highlights) const
+    {
+        if (highlights.selection.empty() && highlights.matches.empty()) {
+            return;
+        }
+        const std::size_t start = pieces_[first_piece(index)].start;
+        const std::size_t length = document_.blocks[index].cells.front().text.size();
+        if (const auto color = highlight_of(highlights, TextRange{start, start + length})) {
+            constexpr float thickness = 3.0F;
+            constexpr float outside = thickness / 2.0F;
+            target.DrawRectangle(D2D1::RectF(place.left - outside, place.top - outside, place.right + outside,
+                                             place.bottom + outside),
+                                 (*brushes_)[*color], thickness);
         }
     }
 

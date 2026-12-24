@@ -54,6 +54,21 @@ void paint_highlights(ID2D1RenderTarget& target, const BrushSet& brushes, const 
     }
 }
 
+std::optional<ThemeColor> highlight_of(const Highlights& highlights, TextRange piece)
+{
+    const auto touches = [&piece](TextRange range) { return range.begin < piece.end && range.end > piece.begin; };
+    const std::size_t length = highlights.match_length;
+    const std::size_t first = piece.begin >= length ? piece.begin - length + 1 : 0;
+    const auto match = std::ranges::lower_bound(highlights.matches, first);
+    const bool has_match = match != highlights.matches.end() && *match < piece.end;
+    if (!highlights.selection.empty() && touches(highlights.selection)) {
+        const bool current = highlights.selection.size() == length &&
+                             std::ranges::binary_search(highlights.matches, highlights.selection.begin);
+        return current ? ThemeColor::current_match : ThemeColor::selection;
+    }
+    return has_match ? std::optional{ThemeColor::match} : std::nullopt;
+}
+
 std::size_t offset_at(IDWriteTextLayout& layout, float x, float y)
 {
     BOOL trailing = FALSE;

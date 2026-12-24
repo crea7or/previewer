@@ -65,7 +65,7 @@ struct Block {
     ThemeColor color = ThemeColor::text;
     ListMarker marker;
     std::vector<QuoteBar> quotes;
-    std::vector<RichText> cells;  // one entry, except for table rows
+    std::vector<RichText> cells;  // one entry, except for table rows; the caption of an image
     std::vector<Token> tokens;    // code only
     std::uint32_t table = no_index;
     std::uint32_t image = no_index;
@@ -84,7 +84,6 @@ struct Anchor {
 
 struct EmbeddedImage {
     std::wstring base64;  // from a "data:" address
-    std::wstring alternative;
 };
 
 struct MarkdownDocument {

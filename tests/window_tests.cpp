@@ -584,6 +584,21 @@ void test_embedded_images()
     CHECK(end_of(*failed) > end_of(*shown) + 5.0);  // a line of text is higher than the five pixels
     CHECK(!open("![](data:image/png;base64,AAAA)")->is_busy());
 
+    // The caption stays part of the text, whether the picture is in its place or not.
+    for (const std::string& source : {image, std::string{"![Dot](data:image/png;base64,AAAA)\n\n"}}) {
+        auto opened = preview_of(L"a.md", "first\n\n" + source + "end").view;
+        const std::wstring before{opened->text()};
+        CHECK(before == L"first\nDot\nend");
+        opened = open("first\n\n" + source + "end");
+        CHECK(opened->text() == before);
+        const std::size_t caption = before.find(L"Dot");
+        const DocumentRect place = opened->locate(caption);
+        CHECK(place.y > opened->locate(0).y + 10.0 && place.y < opened->locate(before.size()).y);
+        const double middle = place.y + static_cast<double>(place.height) / 2.0;
+        CHECK(opened->position_at(0.0, middle) == caption);
+        CHECK(opened->position_at(500.0, middle) == caption + 3);
+    }
+
     // More than the view waits for: the text keeps its place when pictures above it appear.
     std::string many;
     for (int i = 0; i < 40; ++i) {

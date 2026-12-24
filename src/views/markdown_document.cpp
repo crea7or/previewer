@@ -540,10 +540,10 @@ private:
                 document_.blocks.pop_back();
             }
         }
-        document_.images.push_back(EmbeddedImage{std::exchange(image_source_, {}), std::move(alternative)});
+        document_.images.push_back(EmbeddedImage{std::exchange(image_source_, {})});
         Block& block = add_block(BlockKind::image, 10.0F);
         block.image = static_cast<std::uint32_t>(document_.images.size() - 1);
-        block.cells.emplace_back();
+        block.cells.push_back(RichText{.text = std::move(alternative)});
     }
 
     void append(std::wstring_view text)
