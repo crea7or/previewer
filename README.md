@@ -62,10 +62,11 @@ pane and end `prevhost.exe` in Task Manager; for thumbnails, close the folder wi
 | CMake | `CMakeLists.txt` `.cmake` |
 | Plain text | `.txt` `.text` `.log` |
 | Windows programs: properties, imports and exports | `.exe` `.dll` |
-| Binary, as hexadecimal numbers | `.bin` `.dat`, and any of the above that is not text |
+| Binary, as hexadecimal numbers | `.bin` `.dat`, and any of the above, if it is not text |
 
 A binary file with one of these extensions that is really a program or a DDS, TGA, PSD or QOI image is shown
-as what it is, so a `.dat` file can show a picture.
+as what it is, so a `.dat` file can show a picture. TGA images are only recognised if they end with the
+signature of TGA 2.0. A `.bin` or `.dat` file that contains text is shown as text.
 
 `.html` and `.htm` are left to Windows, which shows the rendered page.
 

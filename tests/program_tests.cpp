@@ -105,6 +105,8 @@ void test_recognition()
         CHECK(format_of(name, "DDS \x7C\0\0\0"s) == &image_format);
         CHECK(format_of(name, "\0\0\2 pixels TRUEVISION-XFILE.\0"s) == &image_format);
     }
+    CHECK(format_of(L"a.dat", "\0\0\2 pixels of an older TGA"s) != &image_format);  // looks like anything else
+    CHECK(format_of(L"a.tga", "\0\0\2 pixels of an older TGA"s) == &image_format);
     CHECK(format_of(L"a.dat", "MZ is how this text starts") == &source_format);
     CHECK(format_of(L"a.txt", "DDS is a format") == &source_format);
     CHECK(format_of(L"a.md", "8BPS and qoif are signatures") == &markdown_format);
