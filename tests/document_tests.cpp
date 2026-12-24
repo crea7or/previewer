@@ -258,6 +258,19 @@ void test_json_strings()
     }
 }
 
+// ".ts" is also a kind of video.
+void test_typescript_or_video()
+{
+    const std::string line = "Go(); //" + std::string(179, ' ') + "\n";
+    for (const wchar_t* name : {L"a.ts", L"a.tsx"}) {
+        CHECK(preview_of(name, line + line + line).view->text().starts_with(L"Go();"));
+    }
+    std::string packet = "\x47\x40\0\x10\0"s;
+    packet.resize(188, '\xFF');
+    const auto video = preview_of(L"a.ts", packet + packet + packet).view;
+    CHECK(!video->text().starts_with(L"G") && !video->text().starts_with(L"47"));
+}
+
 void test_hex_dump()
 {
     CHECK(make_hex_dump({}).empty());
@@ -279,6 +292,7 @@ void run_document_tests()
     test_tables();
     test_json_format();
     test_json_strings();
+    test_typescript_or_video();
     test_hex_dump();
 }
 

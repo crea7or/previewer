@@ -4,15 +4,19 @@
 #include "views/json_format.h"
 #include "views/views.h"
 
+#include <algorithm>
+
 namespace previewer {
 namespace {
 
-// ".ts" is also MPEG transport stream video: 188-byte packets, each starting with 0x47.
+// ".ts" is also MPEG transport stream video: 188-byte packets, each starting with 0x47. That is the letter G,
+// so it takes a zero byte too, which the first packets always have and text does not.
 [[nodiscard]] bool is_transport_stream(std::span<const std::byte> bytes) noexcept
 {
     constexpr std::size_t packet = 188;
     constexpr std::byte sync{0x47};
-    return bytes.size() > 2 * packet && bytes[0] == sync && bytes[packet] == sync && bytes[2 * packet] == sync;
+    return bytes.size() > 2 * packet && bytes[0] == sync && bytes[packet] == sync && bytes[2 * packet] == sync &&
+           std::ranges::any_of(bytes.first(2 * packet), [](std::byte value) { return value == std::byte{0}; });
 }
 
 MakePreview open(const FileType& type, ByteSource& file)
