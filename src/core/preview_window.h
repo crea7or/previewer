@@ -57,6 +57,7 @@ private:
         float zoom = 1.0F;
         std::size_t anchor = 0;
         std::size_t caret = 0;
+        std::optional<BracketPair> brackets;  // next to the caret
     };
 
     static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept;

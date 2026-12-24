@@ -8,6 +8,7 @@
 #include "core/theme.h"
 #include "core/win.h"
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -60,11 +61,14 @@ struct TextRange {
     friend bool operator==(const TextRange&, const TextRange&) = default;
 };
 
+using BracketPair = std::array<std::size_t, 2>;  // offsets in DocumentView::text()
+
 // What to mark in the text. A match that is also the selection is the current one.
 struct Highlights {
     TextRange selection;
     std::span<const std::uint32_t> matches;  // where they start, in ascending order
     std::size_t match_length = 0;
+    std::optional<BracketPair> brackets;
 };
 
 struct DocumentRect {
@@ -123,6 +127,12 @@ public:
 
     // Offset in text() nearest to a point of the document.
     [[nodiscard]] virtual std::size_t position_at([[maybe_unused]] double x, [[maybe_unused]] double y) { return 0; }
+
+    // The bracket before or after a position, and the one that belongs to it.
+    [[nodiscard]] virtual std::optional<BracketPair> brackets_at([[maybe_unused]] std::size_t position)
+    {
+        return std::nullopt;
+    }
 
     // Where the character at an offset is shown.
     [[nodiscard]] virtual DocumentRect locate([[maybe_unused]] std::size_t position) { return {}; }

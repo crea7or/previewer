@@ -15,6 +15,8 @@ Select a file, press `Alt+P`, and read it without opening anything.
 - **Private.** Nothing is downloaded or sent. Files on the web that a document refers to are not loaded.
 - **Careful with unknown files.** Pictures are read and drawn in a separate process with time and memory
   limits.
+- **Helps with reading code.** Outline, matching brackets when you click next to one, and CSS colours shown
+  as colours.
 - **Light and dark**, following the Windows setting.
 
 ## Install

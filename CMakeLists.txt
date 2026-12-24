@@ -59,6 +59,7 @@ add_library(previewer_core STATIC
     src/core/text_search.cpp
     src/core/theme.cpp
     src/highlight/clike_lexer.cpp
+    src/highlight/css_color.cpp
     src/highlight/css_lexer.cpp
     src/highlight/data_lexers.cpp
     src/highlight/html_lexer.cpp

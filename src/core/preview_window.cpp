@@ -484,6 +484,7 @@ void PreviewWindow::select(TextRange range)
 {
     page_.anchor = range.begin;
     page_.caret = range.end;
+    page_.brackets = range.empty() && has_text() ? page_.view->brackets_at(range.begin) : std::nullopt;
     update_search_status();
     invalidate();
 }
@@ -980,7 +981,10 @@ void PreviewWindow::on_paint()
         target_->Clear(theme_[ThemeColor::background]);
         if (page_.view) {
             target_->SetTransform(D2D1::Matrix3x2F::Scale(view.scale, view.scale));
-            const Highlights highlights{.selection = selection(), .matches = matches_, .match_length = query_.size()};
+            const Highlights highlights{.selection = selection(),
+                                        .matches = matches_,
+                                        .match_length = query_.size(),
+                                        .brackets = page_.brackets};
             page_.view->paint(*target_.Get(), view, highlights);
         }
         check(target_->EndDraw());

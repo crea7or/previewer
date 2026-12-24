@@ -2,6 +2,7 @@
 // so opening a file costs little more than finding its line breaks.
 
 #include "core/error.h"
+#include "highlight/css_color.h"
 #include "highlight/lexer.h"
 #include "highlight/outline.h"
 #include "views/highlights.h"
@@ -21,6 +22,7 @@ constexpr float padding = 8.0F;
 constexpr unsigned tab_columns = 4;
 // Longer lines (minified files) continue on extra rows: DirectWrite is slow on huge layouts.
 constexpr unsigned max_row_columns = 1000;
+constexpr std::size_t max_bracket_lines = 50'000;  // to look through for the other bracket
 
 [[nodiscard]] constexpr bool is_wide(wchar_t ch) noexcept
 {
@@ -41,15 +43,18 @@ public:
         index_lines();
     }
 
-    void attach_device(ID2D1RenderTarget&, const BrushSet& brushes, const Theme&) override
+    void attach_device(ID2D1RenderTarget& target, const BrushSet& brushes, const Theme& theme) override
     {
+        target_ = &target;
         brushes_ = brushes;
+        background_ = theme[ThemeColor::background];
         rows_cache_.clear();
     }
     void detach_device() noexcept override
     {
         rows_cache_.clear();
         brushes_.reset();
+        target_.Reset();
     }
 
     double layout(float, float, double y) override { return y; }
@@ -88,6 +93,13 @@ public:
                                       static_cast<double>(first_cached_ + index) * row_height() - viewport.y);
         };
         for (std::size_t i = 0; i < rows_cache_.size(); ++i) {
+            for (const ColorBox& color : rows_cache_[i].colors) {
+                const D2D1_RECT_F& box = color.box;
+                const float y = y_of(i);
+                target.FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(x + box.left, y + box.top, x + box.right, y + box.bottom), 3.0F, 3.0F),
+                    color.brush.Get());
+            }
             paint_row_highlights(target, highlights, i, D2D1::Point2F(x, y_of(i)));
             target.DrawTextLayout(D2D1::Point2F(x, y_of(i)), rows_cache_[i].text.Get(), (*brushes_)[ThemeColor::text],
                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
@@ -118,6 +130,20 @@ public:
         const auto left = static_cast<float>(x - static_cast<double>(gutter_width_ + padding));
         const std::size_t offset = left <= 0.0F ? 0 : offset_at(*layout_of(index).Get(), left, 0.0F);
         return std::min(rows_[index].start + std::min<std::size_t>(offset, rows_[index].length), content_size_);
+    }
+
+    [[nodiscard]] std::optional<BracketPair> brackets_at(std::size_t position) override
+    {
+        if (language_ == Language::hex_dump || language_ == Language::plain) {
+            return std::nullopt;
+        }
+        for (const std::size_t place : {position, position - 1}) {  // after the caret first
+            if (place < content_size_ && is_bracket(text_[place]) && is_code(place)) {
+                const auto other = other_bracket(place);
+                return other ? std::optional{BracketPair{place, *other}} : std::nullopt;
+            }
+        }
+        return std::nullopt;
     }
 
     [[nodiscard]] DocumentRect locate(std::size_t position) override
@@ -153,8 +179,14 @@ private:
 
         [[nodiscard]] std::uint32_t end() const noexcept { return start + length; }
     };
+    // Shows a colour of a style sheet behind its name.
+    struct ColorBox {
+        D2D1_RECT_F box{};
+        ComPtr<ID2D1SolidColorBrush> brush;
+    };
     struct CachedRow {
         ComPtr<IDWriteTextLayout> text;
+        std::vector<ColorBox> colors;
         ComPtr<IDWriteTextLayout> number;  // null on continuation rows
     };
 
@@ -164,6 +196,54 @@ private:
     {
         const auto next = std::ranges::upper_bound(rows_, position, {}, &Row::start);
         return static_cast<std::size_t>(next - rows_.begin()) - 1;  // the first row starts at 0
+    }
+
+    // --- brackets ----------------------------------------------------------
+
+    static constexpr std::wstring_view brackets_ = L"()[]{}";  // each with its partner
+
+    [[nodiscard]] static bool is_bracket(wchar_t ch) noexcept { return brackets_.find(ch) != std::wstring_view::npos; }
+
+    [[nodiscard]] std::size_t line_of(std::size_t position) const noexcept { return rows_[row_of(position)].line; }
+
+    // Brackets in comments and strings do not count.
+    [[nodiscard]] bool is_code(std::size_t position)
+    {
+        const auto& tokens = tokens_of(line_of(position));
+        const auto token = std::ranges::upper_bound(tokens, position, {}, [](const Token& t) { return t.start + t.length; });
+        return token == tokens.end() || token->start > position ||
+               (token->kind != TokenKind::comment && token->kind != TokenKind::string);
+    }
+
+    [[nodiscard]] std::optional<std::size_t> other_bracket(std::size_t position)
+    {
+        const std::size_t kind = brackets_.find(text_[position]);
+        const bool forward = kind % 2 == 0;
+        const wchar_t same = text_[position];
+        const wchar_t partner = brackets_[forward ? kind + 1 : kind - 1];
+        const std::size_t first_line = line_of(position);
+        std::size_t open = 0;
+        for (std::size_t step = 0; step < max_bracket_lines; ++step) {
+            if (forward ? first_line + step >= line_count() : step > first_line) {
+                break;
+            }
+            const std::size_t line = forward ? first_line + step : first_line - step;
+            const LineRange range = line_range(line);
+            const std::size_t begin = forward && step == 0 ? position : range.begin;
+            const std::size_t end = !forward && step == 0 ? position + 1 : range.end;
+            for (std::size_t i = 0; begin + i < end; ++i) {
+                const std::size_t place = forward ? begin + i : end - 1 - i;
+                const wchar_t ch = text_[place];
+                if ((ch != same && ch != partner) || !is_code(place)) {
+                    continue;
+                }
+                open += ch == same ? 1U : 0U;
+                if (ch == partner && --open == 0) {
+                    return place < content_size_ ? std::optional{place} : std::nullopt;
+                }
+            }
+        }
+        return std::nullopt;
     }
 
     // Uncoloured unless the row is on the screen.
@@ -181,6 +261,15 @@ private:
     {
         const Row& row = rows_[first_cached_ + cached];
         IDWriteTextLayout& layout = *rows_cache_[cached].text.Get();
+        for (const std::size_t bracket : highlights.brackets.value_or(BracketPair{text_.size(), text_.size()})) {
+            if (bracket >= row.start && bracket < row.end()) {
+                for (const D2D1_RECT_F& box : boxes_of(layout, TextRange{bracket - row.start, bracket - row.start + 1})) {
+                    const D2D1_RECT_F place = D2D1::RectF(origin.x + box.left, origin.y + 1.0F, origin.x + box.right,
+                                                          origin.y + row_height_ - 1.0F);
+                    target.FillRectangle(place, (*brushes_)[ThemeColor::match]);
+                }
+            }
+        }
         paint_highlights(target, *brushes_, highlights, layout, TextRange{row.start, row.end()}, origin);
         // A selected line break shows as a narrow box, which also makes empty lines visible.
         const TextRange& selection = highlights.selection;
@@ -309,12 +398,54 @@ private:
                 check(cached.text->SetDrawingEffect((*brushes_)[color_for(token->kind)],
                                                     DWRITE_TEXT_RANGE{begin - row.start, end - begin}));
             }
+            if (language_ == Language::css || language_ == Language::html) {
+                add_colors(cached, row, tokens);
+            }
         }
         const bool is_note = row.start > content_size_;
         if (row.start == line_starts_[row.line] && !is_note) {
             cached.number = graphics_->make_layout(line_name(row.line), *number_format_.Get(), gutter_width_ - column_width_);
         }
         return cached;
+    }
+
+    void add_colors(CachedRow& cached, const Row& row, const std::vector<Token>& tokens) const
+    {
+        std::vector<std::pair<TextRange, ComPtr<ID2D1SolidColorBrush>>> fills;
+        // Only the tokens of this row: a line can have thousands of rows. rgb() may begin in the row before.
+        const auto ends_before = [](std::uint32_t place) {
+            return [place](const Token& token) { return token.start + token.length <= place; };
+        };
+        const std::uint32_t from = row.start - std::min(row.start, max_color_length);
+        const auto first = std::ranges::partition_point(tokens, ends_before(from));
+        const auto last = std::ranges::partition_point(first, tokens.end(),
+                                                       [&row](const Token& token) { return token.start < row.end(); });
+        for (const ColorSpan& span : find_css_colors(text_, line_range(row.line), std::span{first, last})) {
+            const std::uint32_t begin = std::max(span.start, row.start);
+            const std::uint32_t end = std::min(span.start + span.length, row.end());
+            if (begin >= end || !target_) {
+                continue;
+            }
+            const auto blend = [alpha = span.color.alpha](std::uint8_t value, float behind) {
+                return static_cast<float>(value) / 255.0F * alpha + behind * (1.0F - alpha);
+            };
+            const D2D1_COLOR_F color = D2D1::ColorF(blend(span.color.r, background_.r), blend(span.color.g, background_.g),
+                                                    blend(span.color.b, background_.b));
+            ComPtr<ID2D1SolidColorBrush> fill;
+            ComPtr<ID2D1SolidColorBrush> ink;
+            const bool is_light = color.r * 0.299F + color.g * 0.587F + color.b * 0.114F > 0.55F;
+            check(target_->CreateSolidColorBrush(color, &fill));
+            check(target_->CreateSolidColorBrush(D2D1::ColorF(is_light ? D2D1::ColorF::Black : D2D1::ColorF::White), &ink));
+            check(cached.text->SetDrawingEffect(ink.Get(), DWRITE_TEXT_RANGE{begin - row.start, end - begin}));
+            fills.emplace_back(TextRange{begin - row.start, end - row.start}, fill);
+        }
+        // Measured after all changes, as every change makes DirectWrite arrange the whole row again.
+        for (const auto& [range, fill] : fills) {
+            for (const D2D1_RECT_F& box : boxes_of(*cached.text.Get(), range)) {
+                cached.colors.push_back(
+                    ColorBox{D2D1::RectF(box.left - 2.0F, 1.0F, box.right + 2.0F, row_height_ - 1.0F), fill});
+            }
+        }
     }
 
     std::wstring text_;
@@ -335,7 +466,9 @@ private:
     std::vector<Token> tokens_;
     std::size_t tokens_line_ = static_cast<std::size_t>(-1);
 
+    ComPtr<ID2D1RenderTarget> target_;
     std::optional<BrushSet> brushes_;
+    D2D1_COLOR_F background_{};
     std::vector<CachedRow> rows_cache_;
     std::size_t first_cached_ = 0;
 };

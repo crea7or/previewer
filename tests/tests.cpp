@@ -5,6 +5,7 @@
 #include "core/preview_window.h"
 #include "core/text_decode.h"
 #include "core/text_search.h"
+#include "highlight/css_color.h"
 #include "highlight/lexer.h"
 #include "highlight/outline.h"
 #include "shell/registration.h"
@@ -754,6 +755,52 @@ void test_hex_dump()
     return result;
 }
 
+void test_css_colors()
+{
+    const auto hex_of = [](std::wstring_view text) {
+        const auto color = parse_css_color(text);
+        return color ? static_cast<int>(color->r << 16U | color->g << 8U | color->b) : -1;
+    };
+    CHECK(hex_of(L"#F80") == 0xFF8800);
+    CHECK(hex_of(L"#12ab9F") == 0x12AB9F);
+    CHECK(hex_of(L"#12345") == -1);
+    CHECK(hex_of(L"RebeccaPurple") == 0x663399);
+    CHECK(hex_of(L"aliceblue") == 0xF0F8FF);
+    CHECK(hex_of(L"yellowgreen") == 0x9ACD32);
+    CHECK(hex_of(L"slategrey") == 0x708090);
+    CHECK(hex_of(L"inherit") == -1);
+    CHECK(hex_of(L"rgb(255, 128, 0)") == 0xFF8000);
+    CHECK(hex_of(L"rgba(100% 0% 300 / 50%)") == 0xFF00FF);
+    CHECK(hex_of(L"hsl(120, 100%, 25%)") == 0x008000);
+    CHECK(hex_of(L"hsl(-60deg 100% 50%)") == 0xFF00FF);
+    CHECK(hex_of(L"rgb(var(--x))") == -1);
+    CHECK(hex_of(L"rgb(1,2)") == -1);
+    CHECK(hex_of(L"rgb(" + std::wstring(60, L'9') + L",0,0)") == 0xFF0000);
+    CHECK(hex_of(L"hsl(" + std::wstring(60, L'9') + L",0%,100%)") == 0xFFFFFF);
+    CHECK(parse_css_color(L"#0008")->alpha > 0.53F && parse_css_color(L"#0008")->alpha < 0.54F);
+    const std::wstring css = L"#fff { color: #fff; border: 1px solid rgb(1,2,3) red }";
+    std::vector<Token> tokens;
+    static_cast<void>(lex_line(Language::css, css, LineRange{0, css.size()}, {}, tokens));
+    CHECK(find_css_colors(css, LineRange{0, css.size()}, tokens).size() == 3);  // the selector is no colour
+}
+
+void test_brackets()
+{
+    const std::wstring code = L"int f(int a[2]) {\n  g(\")\"); // }\n}\n)";
+    const auto view = make_text_view(code, Language::cpp, false, Graphics::shared());
+    const auto pair_at = [&](std::size_t position) { return view->brackets_at(position).value_or(BracketPair{0, 0}); };
+    const std::size_t end = code.size();
+    CHECK(pair_at(5) == (BracketPair{5, 14}));
+    CHECK(pair_at(6) == (BracketPair{5, 14}));  // also right after it
+    CHECK(pair_at(15) == (BracketPair{14, 5}));
+    CHECK(pair_at(16) == (BracketPair{16, end - 3}));
+    CHECK(pair_at(end - 3) == (BracketPair{end - 3, 16}));
+    CHECK(pair_at(21) == (BracketPair{21, 25}));  // not the one in the string
+    CHECK(!view->brackets_at(23));
+    CHECK(!view->brackets_at(1));
+    CHECK(!view->brackets_at(end));  // has no partner
+}
+
 void test_outline()
 {
     const auto is = [](Language language, std::wstring_view text, std::wstring_view expected) {
@@ -1296,6 +1343,13 @@ void test_random_input()
             text += fragments[random() % fragments.size()];
         }
         static_cast<void>(lex(static_cast<Language>(random() % language_count), text));
+        if (round % 20 == 0) {
+            const auto view = make_text_view(text, static_cast<Language>(random() % language_count), false,
+                                             Graphics::shared());
+            for (std::size_t i = 0; i <= text.size(); ++i) {
+                static_cast<void>(view->brackets_at(i));
+            }
+        }
         static_cast<void>(outline_of(static_cast<Language>(random() % language_count), text));
         for (const Block& block : parse_markdown(text).blocks) {
             for (const RichText& cell : block.cells) {
@@ -1362,6 +1416,8 @@ int main()
     test_json_format();
     test_hex_dump();
     test_outline();
+    test_css_colors();
+    test_brackets();
     test_search();
     test_window();
     test_random_input();
