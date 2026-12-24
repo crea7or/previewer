@@ -5,6 +5,7 @@
 | [md4c](https://github.com/mity/md4c) | master at `f9e5eb2` (after 0.6.0) | MIT | Markdown parsing |
 | [lunasvg](https://github.com/sammycage/lunasvg) | main at `470e78e` (after 3.5.0) | MIT | SVG parsing and rendering |
 | [plutovg](https://github.com/sammycage/plutovg) | main at `557a818` (after 1.3.3) | MIT; contains FreeType raster code (FreeType License) and stb (MIT / public domain) | 2D rasterizer used by lunasvg |
+| [bcdec](https://github.com/iOrange/bcdec) | main at `80859ed` (0.985) | MIT or public domain | Compressed textures in DDS images |
 
 Only the sources needed for the build are kept. The licence texts are installed to `dist\licenses`.
 
@@ -28,5 +29,9 @@ Build settings in `CMakeLists.txt` keep SVGs from opening other files (`LUNASVG_
 an untrusted SVG could otherwise read local files or connect to a UNC share) and limit `data:` images to
 PNG, JPEG and GIF of at most 8192 pixels a side.
 
-lunasvg and plutovg are linked only into `previewer_svg.exe`, never into the DLL. That process has
+bcdec is unchanged. It allocates nothing and works on blocks of 8 or 16 bytes. Checked before it was added:
+2.3 million damaged images with AddressSanitizer, and textures of 8192 pixels a side: 0.5 to 1 second, 3 seconds for BC6H.
+It rounds the transparency of BC3 down (upstream issue 24), at most one step of 255.
+
+bcdec, lunasvg and plutovg are linked only into `previewer_svg.exe`, never into the DLL. That process has
 5 seconds per request, 768 MB of memory, and no access to windows or child processes.

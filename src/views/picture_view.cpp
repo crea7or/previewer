@@ -1,10 +1,10 @@
-// Renders the visible part of an SVG at device resolution, so zooming stays sharp
+// Renders the visible part of an SVG or image at device resolution, so zooming stays sharp
 // and the cost depends on the window, not on the zoomed size. The drawing itself
 // happens in a separate process.
 
 #include "core/error.h"
 #include "core/text_decode.h"
-#include "views/svg_process.h"
+#include "views/picture_process.h"
 #include "views/views.h"
 
 #include <algorithm>
@@ -23,12 +23,15 @@ constexpr float checker_size = 8.0F;
 // Most files are ready within this time. Slower ones appear when they are done.
 constexpr std::chrono::milliseconds patience{100};
 
-class SvgView final : public DocumentView {
+class PictureView final : public DocumentView {
 public:
-    explicit SvgView(std::string_view svg) : process_{svg} { advance(patience); }
+    PictureView(std::string_view content, PictureKind kind) : process_{content, {}, kind}, kind_{kind}
+    {
+        advance(patience);
+    }
 
     // False if the file cannot be shown.
-    [[nodiscard]] bool usable() const noexcept { return process_.state() != SvgProcess::State::failed; }
+    [[nodiscard]] bool usable() const noexcept { return process_.state() != PictureProcess::State::failed; }
 
     void attach_device(ID2D1RenderTarget& target, const BrushSet&, const Theme&) override
     {
@@ -61,7 +64,7 @@ public:
         const auto stop = std::chrono::steady_clock::now() + patience;
         const bool was_busy = is_busy();
         while (target_ && !is_current(viewport) && usable()) {
-            if (process_.state() == SvgProcess::State::idle) {
+            if (process_.state() == PictureProcess::State::idle) {
                 start_drawing(viewport);
             }
             const auto left = std::chrono::ceil<std::chrono::milliseconds>(stop - std::chrono::steady_clock::now());
@@ -72,11 +75,11 @@ public:
         }
     }
 
-    [[nodiscard]] bool is_busy() const noexcept override { return process_.state() != SvgProcess::State::idle; }
+    [[nodiscard]] bool is_busy() const noexcept override { return process_.state() != PictureProcess::State::idle; }
 
     Progress poll() override
     {
-        if (process_.state() == SvgProcess::State::working && advance(std::chrono::milliseconds{0})) {
+        if (process_.state() == PictureProcess::State::working && advance(std::chrono::milliseconds{0})) {
             return Progress::changed;
         }
         return usable() ? Progress::none : Progress::failed;
@@ -123,7 +126,7 @@ private:
     // Takes over what the process has finished. Returns false if it has not.
     bool advance(std::chrono::milliseconds timeout)
     {
-        if (process_.wait(timeout) != SvgProcess::State::idle) {
+        if (process_.wait(timeout) != PictureProcess::State::idle) {
             return false;
         }
         if (!image_) {
@@ -143,7 +146,7 @@ private:
     void start_drawing(const Viewport& viewport)
     {
         const D2D1_POINT_2F origin = image_origin(viewport);
-        frame_ = SvgFrame{.width = std::max(1, static_cast<int>(std::lround(viewport.width * viewport.scale))),
+        frame_ = PictureFrame{.width = std::max(1, static_cast<int>(std::lround(viewport.width * viewport.scale))),
                           .height = std::max(1, static_cast<int>(std::lround(viewport.height * viewport.scale))),
                           .scale = fit_ * viewport.scale,
                           .x = origin.x * viewport.scale,
@@ -160,6 +163,9 @@ private:
             const float space_x = std::max(1.0F, page_.width - 2.0F * page_margin);
             const float space_y = std::max(1.0F, page_.height - 2.0F * page_margin);
             fit_ = std::min(space_x / image_->width, space_y / image_->height);
+            if (kind_ == PictureKind::image) {
+                fit_ = std::min(fit_, 1.0F);  // pixels do not get sharper
+            }
         }
         bitmap_.Reset();
         outdated_ = true;
@@ -210,7 +216,8 @@ private:
         target.PopAxisAlignedClip();
     }
 
-    SvgProcess process_;
+    PictureProcess process_;
+    PictureKind kind_;
     std::optional<D2D1_SIZE_F> image_;  // once it is loaded
     float fit_ = 1.0F;  // image units to DIPs at zoom 1
     D2D1_SIZE_F page_{};
@@ -222,21 +229,36 @@ private:
     ComPtr<ID2D1Bitmap> bitmap_;
     Viewport drawn_;      // what bitmap_ shows
     Viewport requested_;  // what the process is drawing, as frame_
-    SvgFrame frame_;
+    PictureFrame frame_;
     bool outdated_ = false;  // the layout has changed since
 };
 
 }  // namespace
 
-std::unique_ptr<DocumentView> make_svg_view(std::wstring_view text)
+namespace {
+
+[[nodiscard]] std::unique_ptr<DocumentView> make_picture_view(std::string_view content, PictureKind kind)
 {
-    std::unique_ptr<SvgView> view;
+    std::unique_ptr<PictureView> view;
     // Without the worker process there is no picture, but the caller can still show the source.
-    const HRESULT result = guarded([&] { view = std::make_unique<SvgView>(to_utf8(text)); });
+    const HRESULT result = guarded([&] { view = std::make_unique<PictureView>(content, kind); });
     if (FAILED(result) || !view->usable()) {
         return nullptr;
     }
     return view;
+}
+
+}  // namespace
+
+std::unique_ptr<DocumentView> make_svg_view(std::wstring_view text)
+{
+    return make_picture_view(to_utf8(text), PictureKind::svg);
+}
+
+std::unique_ptr<DocumentView> make_image_view(std::span<const std::byte> bytes)
+{
+    return make_picture_view(std::string_view{reinterpret_cast<const char*>(bytes.data()), bytes.size()},
+                             PictureKind::image);
 }
 
 }  // namespace previewer

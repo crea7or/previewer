@@ -73,8 +73,8 @@ add_library(previewer_core STATIC
     src/views/markdown_document.cpp
     src/views/markdown_view.cpp
     src/views/message_view.cpp
-    src/views/svg_process.cpp
-    src/views/svg_view.cpp
+    src/views/picture_process.cpp
+    src/views/picture_view.cpp
     src/views/table_document.cpp
     src/views/table_view.cpp
     src/views/text_view.cpp
@@ -84,10 +84,15 @@ target_link_libraries(previewer_core
     PUBLIC previewer_options
     PRIVATE md4c d2d1 dwrite windowscodecs crypt32 shell32 user32 gdi32 uxtheme ole32 advapi32 comctl32)
 
-# SVG files are parsed and drawn in a process of their own. It must not use user32 or gdi32:
+# SVG files and images are read and drawn in a process of their own. It must not use user32 or gdi32:
 # it runs without access to the window system.
-add_executable(previewer_svg src/svg/svg_worker.cpp src/svg/svg_guard.cpp)
+add_executable(previewer_svg
+    src/worker/image_decoder.cpp
+    src/worker/image_scaler.cpp
+    src/worker/picture_worker.cpp
+    src/worker/svg_guard.cpp)
 target_include_directories(previewer_svg PRIVATE src)
+target_include_directories(previewer_svg SYSTEM PRIVATE third_party/bcdec)
 target_link_libraries(previewer_svg PRIVATE previewer_options lunasvg)
 target_link_options(previewer_svg PRIVATE /STACK:8388608)
 
@@ -104,7 +109,9 @@ target_link_libraries(preview_host PRIVATE previewer_core ole32 user32 gdi32 shl
 add_dependencies(preview_host previewer previewer_svg)
 
 include(CTest)
-add_executable(previewer_tests tests/tests.cpp src/shell/registration.cpp src/svg/svg_guard.cpp)
+add_executable(previewer_tests tests/tests.cpp src/shell/registration.cpp
+    src/worker/image_decoder.cpp src/worker/image_scaler.cpp src/worker/svg_guard.cpp)
+target_include_directories(previewer_tests SYSTEM PRIVATE third_party/bcdec)
 add_dependencies(previewer_tests previewer_svg)
 target_link_libraries(previewer_tests PRIVATE previewer_core md4c advapi32 shell32 ole32)
 add_test(NAME previewer_tests COMMAND previewer_tests)
@@ -116,6 +123,7 @@ install(FILES scripts/register.cmd scripts/unregister.cmd scripts/register.ps1 D
 # The licences ask for their text next to the programs.
 install(FILES LICENSE DESTINATION licenses RENAME previewer.txt)
 install(FILES third_party/md4c/LICENSE.md DESTINATION licenses RENAME md4c.txt)
+install(FILES third_party/bcdec/LICENSE DESTINATION licenses RENAME bcdec.txt)
 install(FILES third_party/lunasvg/LICENSE DESTINATION licenses RENAME lunasvg.txt)
 install(FILES third_party/lunasvg/plutovg/LICENSE DESTINATION licenses RENAME plutovg.txt)
 install(FILES third_party/lunasvg/plutovg/source/FTL.TXT DESTINATION licenses RENAME freetype.txt)

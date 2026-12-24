@@ -1,6 +1,6 @@
 # Previewer
 
-Fast previews of Markdown, SVG, tables and source code in the Windows Explorer preview pane.
+Fast previews of Markdown, source code, tables, SVG and texture images in the Windows Explorer preview pane.
 Select a file, press `Alt+P`, and read it without opening anything.
 
 ![A Markdown file in the preview](docs/markdown.png)
@@ -13,7 +13,8 @@ Select a file, press `Alt+P`, and read it without opening anything.
 - **More than a picture.** Search, select and copy text, zoom, and switch between the formatted
   view and the source.
 - **Private.** Nothing is downloaded or sent. Files on the web that a document refers to are not loaded.
-- **Careful with unknown files.** SVGs are drawn in a separate process with time and memory limits.
+- **Careful with unknown files.** Pictures are read and drawn in a separate process with time and memory
+  limits.
 - **Light and dark**, following the Windows setting.
 
 ## Install
@@ -36,6 +37,7 @@ pane and end `prevhost.exe` in Task Manager.
 |---|---|
 | Markdown (GitHub flavour) | `.md` `.markdown` `.mdown` `.mkd` |
 | SVG | `.svg` |
+| Images that Windows does not show well | `.dds` `.tga` `.psd` `.psb` `.qoi` |
 | Tables | `.csv` `.tsv` |
 | C, C++ | `.c` `.h` `.cpp` `.cc` `.cxx` `.hpp` `.hh` `.hxx` `.inl` `.ipp` `.ixx` `.cppm` |
 | C# | `.cs` `.csx` |
@@ -69,9 +71,9 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
 | `Ctrl` + `C`, `Ctrl` + `Insert` | Copy |
 | `Ctrl` + `F` | Search; `Enter` or `F3` for the next match, with `Shift` for the previous one |
 | `Esc` | Close the search box, or clear the selection |
-| `S` | Markdown, SVG, tables, JSON written on one line: switch between the formatted view and the source |
+| `S` | Markdown, SVG, tables, JSON written on one line: switch between the formatted view and the source. Images: show the bytes |
 | `O` | Markdown and code: list the headings, classes and functions, to jump to them |
-| `B` | SVG: light or dark background |
+| `B` | SVG, images: light or dark background |
 
 ## Known limits
 
@@ -81,6 +83,9 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
   previewer the file's content, not its folder.
 - SVG: the CSS `font:` shorthand, filters and scripts are not supported. Drawings that need more than
   5 seconds or 768 MB show their source. Text in a drawing cannot be selected; press `S` for the source.
+- DDS: the largest level of the first texture is shown. PSD: the finished picture that Photoshop saves with
+  "Maximize compatibility", not the single layers; Lab colours and 32-bit channels are not supported.
+- Images can have up to 100 million pixels and 256 MB.
 - Of a binary file, the first megabyte is shown.
 - `.ts` is also a video format. Video files get a short notice instead of a preview.
 
@@ -104,5 +109,5 @@ To see a preview without installing it:
 
 ## License
 
-[MIT](LICENSE). Previewer contains [md4c, lunasvg and plutovg](third_party/README.md); their licence
+[MIT](LICENSE). Previewer contains [md4c, lunasvg, plutovg and bcdec](third_party/README.md); their licence
 texts are in the `licenses` folder of each build.

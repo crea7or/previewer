@@ -1,4 +1,4 @@
-#include "views/svg_process.h"
+#include "views/picture_process.h"
 
 #include "core/error.h"
 
@@ -114,23 +114,23 @@ private:
 
 }  // namespace
 
-SvgProcess::SvgProcess(std::string_view svg, SvgLimits limits) : limits_{limits}
+PictureProcess::PictureProcess(std::string_view content, PictureLimits limits, PictureKind kind) : limits_{limits}
 {
     SECURITY_ATTRIBUTES inherited{.nLength = sizeof(SECURITY_ATTRIBUTES),
                                   .lpSecurityDescriptor = nullptr,
                                   .bInheritHandle = TRUE};
-    section_.reset(create_section(svg_text_offset + svg.size(), &inherited));
+    section_.reset(create_section(content_offset + content.size(), &inherited));
     memory_.reset(map(section_.get()));
-    channel_ = ::new (memory_.get()) SvgChannel{.text_size = svg.size()};
-    std::memcpy(static_cast<char*>(memory_.get()) + svg_text_offset, svg.data(), svg.size());
+    channel_ = ::new (memory_.get()) PictureChannel{.content_size = content.size(), .kind = kind};
+    std::memcpy(static_cast<char*>(memory_.get()) + content_offset, content.data(), content.size());
     request_.reset(create_event(inherited));
     reply_.reset(create_event(inherited));
     job_.reset(create_job(limits_.memory));
     launch();
-    send(SvgRequest::load);
+    send(PictureRequest::load);
 }
 
-void SvgProcess::launch()
+void PictureProcess::launch()
 {
     std::array<HANDLE, 3> handles{section_.get(), request_.get(), reply_.get()};
     HANDLE job = job_.get();
@@ -165,16 +165,16 @@ void SvgProcess::launch()
     process_.reset(created.hProcess);
 }
 
-void SvgProcess::send(SvgRequest request)
+void PictureProcess::send(PictureRequest request)
 {
     channel_->request = request;
-    channel_->status = SvgStatus::working;
+    channel_->status = PictureStatus::working;
     deadline_ = std::chrono::steady_clock::now() + limits_.time;
     state_ = State::working;
     ::SetEvent(request_.get());
 }
 
-void SvgProcess::render(const SvgFrame& frame)
+void PictureProcess::render(const PictureFrame& frame)
 {
     if (state_ != State::idle || frame.width <= 0 || frame.height <= 0) {
         return;
@@ -202,10 +202,10 @@ void SvgProcess::render(const SvgFrame& frame)
     channel_->scale = frame.scale;
     channel_->x = frame.x;
     channel_->y = frame.y;
-    send(SvgRequest::render);
+    send(PictureRequest::render);
 }
 
-SvgProcess::State SvgProcess::wait(std::chrono::milliseconds timeout)
+PictureProcess::State PictureProcess::wait(std::chrono::milliseconds timeout)
 {
     if (state_ != State::working) {
         return state_;
@@ -224,8 +224,8 @@ SvgProcess::State SvgProcess::wait(std::chrono::milliseconds timeout)
         return state_;
     }
     // Copy first: the worker could change the channel while we look at it.
-    const SvgChannel reply = *channel_;
-    if (result != WAIT_OBJECT_0 || reply.status != SvgStatus::done) {
+    const PictureChannel reply = *channel_;
+    if (result != WAIT_OBJECT_0 || reply.status != PictureStatus::done) {
         fail();
         return state_;
     }
@@ -241,7 +241,7 @@ SvgProcess::State SvgProcess::wait(std::chrono::milliseconds timeout)
     return state_;
 }
 
-void SvgProcess::fail() noexcept
+void PictureProcess::fail() noexcept
 {
     state_ = State::failed;
     job_.reset();

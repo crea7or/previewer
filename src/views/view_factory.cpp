@@ -24,6 +24,7 @@ std::size_t size_limit(DocumentKind kind) noexcept
     switch (kind) {
     case DocumentKind::markdown: return 10 * mebibyte;
     case DocumentKind::svg: return 32 * mebibyte;
+    case DocumentKind::image: return 256 * mebibyte;
     case DocumentKind::source:
     case DocumentKind::table: break;
     }
@@ -38,6 +39,13 @@ Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool tr
     };
     if (type.language == Language::typescript && is_transport_stream(bytes)) {
         return message(L"This is a video file (MPEG transport stream), not TypeScript.");
+    }
+    if (type.kind == DocumentKind::image) {
+        auto image = truncated ? nullptr : make_image_view(bytes);
+        const auto content = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
+        auto make_dump = [truncated, graphics, content] { return make_hex_view(*content, truncated, graphics); };
+        return image ? Preview{.view = std::move(image), .make_source = std::move(make_dump)}
+                     : Preview{.view = make_dump()};
     }
     auto text = decode_text(bytes);
     if (!text) {

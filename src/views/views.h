@@ -43,4 +43,7 @@ namespace previewer {
 // Returns null if the text is not a usable SVG.
 [[nodiscard]] std::unique_ptr<DocumentView> make_svg_view(std::wstring_view text);
 
+// For DDS, TGA, PSD and QOI. Returns null if the image cannot be shown.
+[[nodiscard]] std::unique_ptr<DocumentView> make_image_view(std::span<const std::byte> bytes);
+
 }  // namespace previewer

@@ -85,6 +85,11 @@ constexpr auto file_types = std::to_array<FileType>({
     {L".log", source, Language::plain},
     {L".bin", source, Language::plain},
     {L".dat", source, Language::plain},
+    {L".dds", image, Language::plain},
+    {L".tga", image, Language::plain},
+    {L".psd", image, Language::plain},
+    {L".psb", image, Language::plain},
+    {L".qoi", image, Language::plain},
     {L".csv", table, Language::plain},
     {L".tsv", table, Language::plain},
 });
