@@ -15,18 +15,21 @@ namespace {
     return bytes.size() > 2 * packet && bytes[0] == sync && bytes[packet] == sync && bytes[2 * packet] == sync;
 }
 
-Preview open(OpenRequest request)
+MakePreview open(const FileType& type, ByteSource& file)
 {
-    if (request.type.language == Language::typescript && is_transport_stream(request.content.bytes)) {
-        return Preview{.view = make_message_view(L"This is a video file (MPEG transport stream), not TypeScript.",
-                                                 std::move(request.graphics))};
+    FileContent content = read_start(file, type.format->max_bytes);
+    if (type.language == Language::typescript && is_transport_stream(content.bytes)) {
+        return [](const std::shared_ptr<Graphics>& graphics) {
+            return Preview{.view = make_message_view(
+                               L"This is a video file (MPEG transport stream), not TypeScript.", graphics)};
+        };
     }
-    const bool can_format = request.type.language == Language::json && !request.content.truncated;
-    const auto graphics = request.graphics;
-    return open_text(std::move(request), [&](const std::wstring& text) -> std::unique_ptr<DocumentView> {
-        auto formatted = can_format ? format_json(text) : std::nullopt;
-        return formatted ? make_text_view(std::move(*formatted), Language::json, false, graphics) : nullptr;
-    });
+    return open_text(type.language, std::move(content),
+                     [language = type.language](const std::wstring& text, bool truncated,
+                                                const std::shared_ptr<Graphics>& graphics) {
+                         auto formatted = language == Language::json && !truncated ? format_json(text) : std::nullopt;
+                         return formatted ? make_text_view(std::move(*formatted), language, false, graphics) : nullptr;
+                     });
 }
 
 }  // namespace

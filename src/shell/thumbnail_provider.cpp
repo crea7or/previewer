@@ -1,7 +1,7 @@
 #include "shell/thumbnail_provider.h"
 
 #include "core/error.h"
-#include "core/stream_reader.h"
+#include "core/stream_source.h"
 #include "formats/format.h"
 #include "views/thumbnail.h"
 
@@ -37,7 +37,8 @@ IFACEMETHODIMP ThumbnailProvider::GetThumbnail(UINT side, HBITMAP* bitmap, WTS_A
         return E_UNEXPECTED;
     }
     return guarded([&] {
-        const auto content = read_stream(*stream_.Get(), std::min(image_format.max_bytes, max_image_bytes));
+        StreamSource source{*stream_.Get()};
+        const auto content = read_start(source, std::min(image_format.max_bytes, max_image_bytes));
         if (content.truncated) {
             throw HResultError{HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE)};
         }

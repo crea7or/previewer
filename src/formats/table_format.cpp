@@ -11,14 +11,13 @@ namespace {
 constexpr FileName tab_separated{L".tsv"};
 constexpr std::array file_names{FileName{L".csv"}, tab_separated};
 
-Preview open(OpenRequest request)
+MakePreview open(const FileType& type, ByteSource& file)
 {
-    const auto separator = request.type.name == tab_separated.name ? std::optional{L'\t'} : std::nullopt;
-    const bool truncated = request.content.truncated;
-    const auto graphics = request.graphics;
-    return open_text(std::move(request), [&](const std::wstring& text) {
-        return make_table_view(text, separator, truncated, graphics);
-    });
+    const auto separator = type.name == tab_separated.name ? std::optional{L'\t'} : std::nullopt;
+    return open_text(type.language, read_start(file, type.format->max_bytes),
+                     [separator](const std::wstring& text, bool truncated, const std::shared_ptr<Graphics>& graphics) {
+                         return make_table_view(text, separator, truncated, graphics);
+                     });
 }
 
 }  // namespace

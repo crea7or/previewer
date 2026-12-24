@@ -3,7 +3,9 @@
 #include "formats/open_content.h"
 #include "views/views.h"
 
+#include <algorithm>
 #include <array>
+#include <string_view>
 
 namespace previewer {
 namespace {
@@ -11,17 +13,24 @@ namespace {
 constexpr std::array file_names{FileName{L".dds"}, FileName{L".tga"}, FileName{L".psd"}, FileName{L".psb"},
                                 FileName{L".qoi"}};
 
-[[nodiscard]] bool is_image(std::span<const std::byte> bytes)
+[[nodiscard]] bool is_image(ByteSource& file)
 {
-    const std::string_view text{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+    const auto has = [&file](std::uint64_t offset, std::string_view signature) {
+        std::array<char, 18> bytes{};
+        const auto part = std::span{bytes}.first(signature.size());
+        return file.read(offset, std::as_writable_bytes(part)) == part.size() && std::ranges::equal(part, signature);
+    };
     constexpr std::string_view tga_end{"TRUEVISION-XFILE.\0", 18};
-    return text.starts_with("DDS ") || text.starts_with("8BPS") || text.starts_with("qoif") || text.ends_with(tga_end);
+    return has(0, "DDS ") || has(0, "8BPS") || has(0, "qoif") ||
+           (file.size() >= tga_end.size() && has(file.size() - tga_end.size(), tga_end));
 }
 
-Preview open(OpenRequest request)
+MakePreview open(const FileType& type, ByteSource& file)
 {
-    auto view = request.content.truncated ? nullptr : make_image_view(request.content.bytes);
-    return open_bytes(std::move(request), std::move(view));
+    return open_bytes(read_start(file, type.format->max_bytes),
+                      [](const FileContent& content, const std::shared_ptr<Graphics>&) {
+                          return content.truncated ? nullptr : make_image_view(content.bytes);
+                      });
 }
 
 }  // namespace

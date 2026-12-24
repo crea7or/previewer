@@ -49,12 +49,13 @@ endif()
 
 # --- previewer -------------------------------------------------------------
 add_library(previewer_core STATIC
+    src/core/byte_source.cpp
     src/core/graphics.cpp
     src/core/outline_panel.cpp
     src/core/preview_window.cpp
     src/core/settings.cpp
     src/core/search_bar.cpp
-    src/core/stream_reader.cpp
+    src/core/stream_source.cpp
     src/core/text_decode.cpp
     src/core/text_search.cpp
     src/core/theme.cpp

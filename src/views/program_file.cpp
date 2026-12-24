@@ -325,7 +325,6 @@ public:
         return std::move(program_);
     }
 
-private:
     [[nodiscard]] bool read_headers()
     {
         const auto dos = file_.get<IMAGE_DOS_HEADER>(0);
@@ -372,6 +371,7 @@ private:
         return true;
     }
 
+private:
     // The header may be shorter than the structure; the rest stays zero.
     template <typename Header>
     static void read_optional(const std::vector<std::byte>& bytes, Header& header) noexcept
@@ -783,6 +783,15 @@ private:
 };
 
 }  // namespace
+
+bool is_program(ByteSource& source)
+{
+    WORD start = 0;
+    const auto bytes = std::as_writable_bytes(std::span{&start, 1});
+    // First without the reader, which would get a whole page of each file.
+    return source.read(0, bytes) == bytes.size() && start == IMAGE_DOS_SIGNATURE &&
+           ProgramReader{source}.read_headers();
+}
 
 std::optional<ProgramFile> read_program(ByteSource& source)
 {

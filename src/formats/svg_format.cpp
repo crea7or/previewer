@@ -8,11 +8,12 @@ namespace {
 
 constexpr std::array file_names{FileName{L".svg", Language::html}};
 
-Preview open(OpenRequest request)
+MakePreview open(const FileType& type, ByteSource& file)
 {
-    const bool truncated = request.content.truncated;
-    return open_text(std::move(request),
-                     [&](const std::wstring& text) { return truncated ? nullptr : make_svg_view(text); });
+    return open_text(type.language, read_start(file, type.format->max_bytes),
+                     [](const std::wstring& text, bool truncated, const std::shared_ptr<Graphics>&) {
+                         return truncated ? nullptr : make_svg_view(text);
+                     });
 }
 
 }  // namespace

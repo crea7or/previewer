@@ -2,10 +2,11 @@
 
 #include "core/error.h"
 #include "core/preview_window.h"
-#include "core/stream_reader.h"
+#include "core/stream_source.h"
 #include "core/text_decode.h"
 #include "core/text_search.h"
 #include "formats/format.h"
+#include "formats/open_content.h"
 #include "highlight/css_color.h"
 #include "highlight/lexer.h"
 #include "highlight/outline.h"
@@ -22,6 +23,7 @@
 #include "views/views.h"
 
 #include <shlwapi.h>
+#include <wrl/implements.h>
 
 #include <algorithm>
 #include <crtdbg.h>
@@ -99,6 +101,65 @@ void test_decoding()
     CHECK(decode_text(bytes_of("ok\xD0")) == L"ok");  // cut in the middle of a character
     CHECK(!decode_text(bytes_of("\x7F""ELF\0\0\0\1\2\0\0\0\0"s)));
     CHECK(decode_text({}) == L"");
+}
+
+// Fails or gives little at a time, as streams of other programs may do.
+class DifficultStream final
+    : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IStream> {
+public:
+    DifficultStream(std::string content, bool can_seek) : content_{std::move(content)}, can_seek_{can_seek} {}
+
+    IFACEMETHODIMP Read(void* target, ULONG size, ULONG* received) noexcept override
+    {
+        const auto part = std::string_view{content_}.substr(std::min(position_, content_.size()), std::min<std::size_t>(size, 1000));
+        std::ranges::copy(part, static_cast<char*>(target));
+        position_ += part.size();
+        *received = static_cast<ULONG>(part.size());
+        return S_OK;
+    }
+    IFACEMETHODIMP Seek(LARGE_INTEGER offset, DWORD, ULARGE_INTEGER*) noexcept override
+    {
+        position_ = can_seek_ ? static_cast<std::size_t>(offset.QuadPart) : position_;
+        return can_seek_ ? S_OK : E_NOTIMPL;
+    }
+    IFACEMETHODIMP Stat(STATSTG* stat, DWORD) noexcept override
+    {
+        *stat = STATSTG{};
+        stat->cbSize.QuadPart = 5;  // wrong
+        return S_OK;
+    }
+    IFACEMETHODIMP Write(const void*, ULONG, ULONG*) noexcept override { return E_NOTIMPL; }
+    IFACEMETHODIMP SetSize(ULARGE_INTEGER) noexcept override { return E_NOTIMPL; }
+    IFACEMETHODIMP CopyTo(IStream*, ULARGE_INTEGER, ULARGE_INTEGER*, ULARGE_INTEGER*) noexcept override { return E_NOTIMPL; }
+    IFACEMETHODIMP Commit(DWORD) noexcept override { return E_NOTIMPL; }
+    IFACEMETHODIMP Revert() noexcept override { return E_NOTIMPL; }
+    IFACEMETHODIMP LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) noexcept override { return E_NOTIMPL; }
+    IFACEMETHODIMP UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) noexcept override { return E_NOTIMPL; }
+    IFACEMETHODIMP Clone(IStream**) noexcept override { return E_NOTIMPL; }
+
+private:
+    std::string content_;
+    std::size_t position_ = 0;
+    bool can_seek_;
+};
+
+void test_streams()
+{
+    std::string content(600'000, 'x');
+    content += "end";
+    for (const bool can_seek : {true, false}) {
+        const auto stream = Microsoft::WRL::Make<DifficultStream>(content, can_seek);
+        StreamSource file{*stream.Get()};
+        const FileContent whole = read_start(file, 1'000'000);
+        CHECK(whole.bytes == bytes_of(content) && !whole.truncated);
+        const FileContent start = read_start(file, 300'000);
+        CHECK(start.bytes.size() == 300'000 && start.truncated);
+        CHECK(!read_start(file, content.size()).truncated);
+        std::array<std::byte, 8> end{};
+        CHECK(file.read(600'000, end) == 3 && end[0] == std::byte{'e'});
+        CHECK(file.read(700'000, end) == 0);
+        CHECK(file.read(0, end) == 8 && end[7] == std::byte{'x'});
+    }
 }
 
 void test_file_types()
@@ -1038,9 +1099,10 @@ void test_search()
     CHECK(find_all(L"ab", L"abc").empty());
 }
 
-[[nodiscard]] Preview preview_of(std::wstring_view name, std::string_view text, bool truncated = false)
+[[nodiscard]] Preview preview_of(std::wstring_view name, std::string_view text)
 {
-    return make_preview({find_file_type(name).value(), {bytes_of(text), truncated}, std::nullopt, Graphics::shared()});
+    MemorySource file{std::as_bytes(std::span{text})};
+    return open_file(find_file_type(name).value(), file).make_preview(Graphics::shared());
 }
 
 // All other keys count as released, whatever the user is typing meanwhile.
@@ -1118,7 +1180,8 @@ void test_selection(PreviewWindow& window)
     CHECK(!press(window, 'C', VK_CONTROL));
     CHECK(clipboard_text() == wide);
 
-    window.show(preview_of(L"a.cpp", "cut", true));
+    const auto as_source = [](const std::wstring&, bool, const std::shared_ptr<Graphics>&) { return nullptr; };
+    window.show(open_text(Language::cpp, FileContent{bytes_of("cut"), true}, as_source)(Graphics::shared()));
     press(window, 'A', VK_CONTROL);
     CHECK(window.selected_text() == L"cut");
 
@@ -1665,7 +1728,8 @@ void test_programs()
 void test_recognition()
 {
     const auto format_of = [](std::wstring_view name, const std::string& bytes) {
-        return recognize_type(find_file_type(name).value(), std::as_bytes(std::span{bytes})).format;
+        MemorySource file{std::as_bytes(std::span{bytes})};
+        return recognize_type(find_file_type(name).value(), file).format;
     };
     const std::string program = program_bytes(true);
     for (const auto* name : {L"a.dat", L"a.bin", L"a.txt", L"a.md", L"a.csv", L"a.svg", L"a.psd", L"a.exe"}) {
@@ -1683,7 +1747,7 @@ void test_recognition()
     CHECK(format_of(L"a.dat", "MZ\0\1\2\3"s) == &source_format);  // not a whole header
     CHECK(format_of(L"a.dat", "\0\1\2\3"s) == &source_format);
     CHECK(format_of(L"a.dat", "") == &source_format);
-    CHECK(format_of(L"a.exe", "plain text") == &program_format);  // make_preview() shows the bytes
+    CHECK(format_of(L"a.exe", "plain text") == &program_format);  // open_file() shows the bytes
 }
 
 // Damage must neither break the reader nor make it slow.
@@ -1788,6 +1852,7 @@ int main()
         _CrtSetReportFile(type, _CRTDBG_FILE_STDERR);
     }
     test_decoding();
+    test_streams();
     test_file_types();
     test_cpp();
     test_rust();

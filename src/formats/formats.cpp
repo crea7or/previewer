@@ -37,25 +37,28 @@ std::optional<FileType> find_file_type(std::wstring_view file_name) noexcept
     return dot == std::wstring_view::npos ? std::nullopt : find_name(name.substr(dot));
 }
 
-FileType recognize_type(const FileType& type, std::span<const std::byte> bytes)
+FileType recognize_type(const FileType& type, ByteSource& file)
 {
     const auto found = std::ranges::find_if(
-        formats, [bytes](const Format* format) { return format->is_binary() && format->recognize(bytes); });
+        formats, [&file](const Format* format) { return format->is_binary() && format->recognize(file); });
     if (found == formats.end() || *found == type.format) {
         return type;
     }
-    if (!type.format->is_binary() && decode_text(bytes)) {
+    if (!type.format->is_binary() && decode_text(read_start(file, type.format->max_bytes).bytes)) {
         return type;
     }
     return FileType{.format = *found, .name = type.name};
 }
 
-Preview make_preview(OpenRequest request)
+OpenedFile open_file(const FileType& type, ByteSource& file)
 {
-    if (request.content.bytes.empty()) {
-        return Preview{.view = make_message_view(L"This file is empty.", std::move(request.graphics))};
+    if (read_start(file, 1).bytes.empty()) {
+        return OpenedFile{.format = type.format, .make_preview = [](const std::shared_ptr<Graphics>& graphics) {
+                              return Preview{.view = make_message_view(L"This file is empty.", graphics)};
+                          }};
     }
-    return request.type.format->open(std::move(request));
+    const FileType found = recognize_type(type, file);
+    return OpenedFile{.format = found.format, .make_preview = found.format->open(found, file)};
 }
 
 }  // namespace previewer

@@ -1,10 +1,11 @@
 #pragma once
-// A file that is read in pieces, for formats that keep what we need far apart.
+// A file that is read in pieces, so that each format reads only what it needs.
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace previewer {
 
@@ -43,5 +44,13 @@ public:
 private:
     std::span<const std::byte> bytes_;
 };
+
+struct FileContent {
+    std::vector<std::byte> bytes;
+    bool truncated = false;  // the file is longer than the limit
+};
+
+// Reads at most `limit` bytes from the start of the file.
+[[nodiscard]] FileContent read_start(ByteSource& file, std::size_t limit);
 
 }  // namespace previewer

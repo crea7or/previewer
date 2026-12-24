@@ -59,6 +59,9 @@ struct ProgramFile {
     bool more_exports = false;
 };
 
+// Looks only at the start of the headers.
+[[nodiscard]] bool is_program(ByteSource& source);
+
 // Returns nothing if this is not a PE file. What is damaged or missing is left out.
 [[nodiscard]] std::optional<ProgramFile> read_program(ByteSource& source);
 

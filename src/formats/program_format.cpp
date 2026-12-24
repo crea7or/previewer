@@ -10,18 +10,12 @@ namespace {
 
 constexpr std::array file_names{FileName{L".exe"}, FileName{L".dll"}};
 
-[[nodiscard]] bool is_program(std::span<const std::byte> bytes)
+MakePreview open(const FileType& type, ByteSource& file)
 {
-    MemorySource source{bytes};
-    return read_program(source).has_value();
-}
-
-Preview open(OpenRequest request)
-{
-    MemorySource source{request.content.bytes};
-    const auto program = request.program ? std::move(request.program) : read_program(source);
-    auto view = program ? make_program_view(*program, request.graphics) : nullptr;
-    return open_bytes(std::move(request), std::move(view));
+    return open_bytes(read_start(file, type.format->max_bytes),
+                      [program = read_program(file)](const FileContent&, const std::shared_ptr<Graphics>& graphics) {
+                          return program ? make_program_view(*program, graphics) : nullptr;
+                      });
 }
 
 }  // namespace

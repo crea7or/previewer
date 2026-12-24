@@ -1,7 +1,7 @@
 #include "shell/preview_handler.h"
 
 #include "core/error.h"
-#include "core/stream_reader.h"
+#include "core/stream_source.h"
 #include "formats/format.h"
 #include "views/views.h"
 
@@ -61,42 +61,29 @@ void PreviewHandler::show_document()
         type = *named;
     }
     // Read now: a call to Explorer lets it call us, and it could close the preview from within a later one.
-    std::optional<StreamContent> content;
-    static_cast<void>(guarded([&] { content = read_stream(*stream_.Get(), type.format->max_bytes); }));
+    std::optional<OpenedFile> file;
     static_cast<void>(guarded([&] {
-        if (!content) {
-            return;
-        }
-        const std::size_t limit = type.format->max_bytes;
-        type = recognize_type(type, content->bytes);
-        if (content->truncated && type.format->max_bytes > limit) {
-            content = read_stream(*stream_.Get(), type.format->max_bytes);
-        }
+        StreamSource source{*stream_.Get()};
+        file = open_file(type, source);
     }));
-    std::optional<ProgramFile> program;
-    if (type.format == &program_format) {
-        static_cast<void>(guarded([&] {
-            StreamSource source{*stream_.Get()};
-            program = read_program(source);
-        }));
-    }
 
     const auto graphics = Graphics::shared();
-    auto load = [type, graphics, content = std::move(content), program = std::move(program)]() mutable {
+    const bool needs_fonts = !file || file->format->needs_fonts;
+    auto load = [graphics, file = std::move(file)] {
         Preview preview;
-        const HRESULT result = guarded([&] {
-            if (content) {
-                preview = make_preview({type, std::move(*content), std::move(program), graphics});
+        static_cast<void>(guarded([&] {
+            if (file) {
+                preview = file->make_preview(graphics);
             }
-        });
-        if (FAILED(result) || !preview.view) {
+        }));
+        if (!preview.view) {
             preview.view = make_message_view(L"This file could not be read.", graphics);
         }
         return preview;
     };
     window_.reset();
     window_ = std::make_unique<PreviewWindow>(parent_, bounds_, graphics, make_theme(background_), Settings::of_user());
-    if (type.format->needs_fonts && !graphics->fonts_ready()) {
+    if (needs_fonts && !graphics->fonts_ready()) {
         window_->show_later(std::move(load));
     } else {
         window_->show(load());
