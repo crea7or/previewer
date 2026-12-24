@@ -1,6 +1,7 @@
 #include "worker/svg_guard.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -17,6 +18,14 @@ constexpr std::uint64_t max_expansion = 200'000;  // elements added by reference
 [[nodiscard]] constexpr bool is_space(char ch) noexcept
 {
     return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r';
+}
+
+// The attributes in which lunasvg looks for "url(#...)".
+[[nodiscard]] constexpr bool can_refer(std::string_view attribute) noexcept
+{
+    constexpr std::array<std::string_view, 8> names{"fill",         "stroke",     "clip-path",  "mask",
+                                                    "marker-start", "marker-mid", "marker-end", "style"};
+    return std::ranges::find(names, attribute) != names.end();
 }
 
 struct Element {
@@ -164,7 +173,7 @@ private:
             if (start != std::string_view::npos && !value.substr(start).starts_with("data:")) {
                 add_reference(element, value.substr(start), "");
             }
-        } else {
+        } else if (can_refer(name)) {
             for (auto rest = value; rest.find("url(") != std::string_view::npos;) {
                 rest.remove_prefix(rest.find("url(") + 4);
                 rest.remove_prefix(std::min(rest.find_first_not_of(" \t\r\n'\""), rest.size()));
