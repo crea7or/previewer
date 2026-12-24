@@ -313,6 +313,14 @@ void test_brackets()
     CHECK(!view->brackets_at(23));
     CHECK(!view->brackets_at(1));
     CHECK(!view->brackets_at(end));  // has no partner
+
+    // Names in quotes are coloured differently from strings, but are text as well.
+    const auto json = make_text_view(L"{\n\"}\": 1,\n'[': [2]\n}", Language::json, false, Graphics::shared());
+    CHECK(json->brackets_at(0) == (BracketPair{0, 19}));
+    CHECK(!json->brackets_at(3));
+    CHECK(json->brackets_at(15) == (BracketPair{15, 17}));
+    const auto script = make_text_view(L"{\ncat <<X\n}\nX\n}", Language::shell, false, Graphics::shared());
+    CHECK(script->brackets_at(0) == (BracketPair{0, 14}));
 }
 
 void test_outline()

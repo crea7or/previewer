@@ -206,13 +206,14 @@ private:
 
     [[nodiscard]] std::size_t line_of(std::size_t position) const noexcept { return rows_[row_of(position)].line; }
 
-    // Brackets in comments and strings do not count.
+    // Brackets in comments and strings do not count, nor do those in the quoted names of JSON.
     [[nodiscard]] bool is_code(std::size_t position)
     {
         const auto& tokens = tokens_of(line_of(position));
         const auto token = std::ranges::upper_bound(tokens, position, {}, [](const Token& t) { return t.start + t.length; });
         return token == tokens.end() || token->start > position ||
-               (token->kind != TokenKind::comment && token->kind != TokenKind::string);
+               (token->kind != TokenKind::comment && token->kind != TokenKind::string &&
+                !(token->kind == TokenKind::attribute && (text_[token->start] == L'"' || text_[token->start] == L'\'')));
     }
 
     [[nodiscard]] std::optional<std::size_t> other_bracket(std::size_t position)
