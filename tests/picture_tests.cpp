@@ -207,6 +207,7 @@ void test_images()
     CHECK(process.image_size().has_value() && process.image_size()->width == 2.0F);
     process.render(PictureFrame{.width = 2, .height = 3});
     CHECK(process.wait(std::chrono::seconds{5}) == PictureProcess::State::idle);
+    REQUIRE(process.pixels() != nullptr);
     CHECK(static_cast<const std::uint32_t*>(process.pixels())[2] == 0xFF0F2031);
     PictureProcess broken{"no image", {}, PictureKind::image};
     CHECK(broken.wait(std::chrono::seconds{5}) == PictureProcess::State::failed);

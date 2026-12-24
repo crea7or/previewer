@@ -58,10 +58,10 @@ void test_programs()
         CHECK(program->sections[0].readable && program->sections[0].executable && !program->sections[0].writable);
         CHECK(program->imports.size() == 1 && program->imports[0].name == L"KERNEL32.dll");
         CHECK(program->imports[0].functions == (std::vector<std::wstring>{L"ExitProcess", L"#12"}));
-        CHECK(program->exports.size() == 2);
+        REQUIRE(program->exports.size() == 2);
         CHECK(program->exports[0].number == 5 && program->exports[0].name == L"run" && program->exports[0].forwarded.empty());
         CHECK(program->exports[1].number == 7 && program->exports[1].name.empty() && program->exports[1].forwarded == L"OTHER.go");
-        CHECK(program->resources.size() == 2);
+        REQUIRE(program->resources.size() == 2);
         CHECK(program->resources[0].type == L"Icon picture" && program->resources[0].count == 7);
         CHECK(program->resources[1].type == L"Version" && program->resources[1].count == 1);
     }

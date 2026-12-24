@@ -15,12 +15,15 @@
 #include <thumbcache.h>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -62,9 +65,27 @@ struct Options {
     bool low_integrity = false;
 };
 
+// Reads a whole argument. Returns false if it is not a number or outside the limits.
+[[nodiscard]] bool read_number(std::wstring_view text, int least, int most, int& number)
+{
+    std::string digits(text.size(), '\0');
+    std::ranges::transform(text, digits.begin(), [](wchar_t ch) { return ch < 128 ? static_cast<char>(ch) : '?'; });
+    const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), number);
+    return error == std::errc{} && end == digits.data() + digits.size() && number >= least && number <= most;
+}
+
+[[nodiscard]] bool read_size(std::wstring_view text, int& width, int& height)
+{
+    constexpr int most = 16'000;  // about what a texture can have
+    const std::size_t middle = text.find(L'x');
+    return middle != std::wstring_view::npos && read_number(text.substr(0, middle), 1, most, width) &&
+           read_number(text.substr(middle + 1), 1, most, height);
+}
+
 [[nodiscard]] std::optional<Options> parse_options(const std::vector<std::wstring>& arguments)
 {
     Options options;
+    bool is_valid = true;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const std::wstring& argument = arguments[i];
         const bool has_value = i + 1 < arguments.size();
@@ -85,26 +106,24 @@ struct Options {
         } else if (argument == L"--png" && has_value) {
             options.png = arguments[++i];
         } else if (argument == L"--pages" && has_value) {
-            options.pages = std::stoi(arguments[++i]);
+            is_valid &= read_number(arguments[++i], 0, 100'000, options.pages);
         } else if (argument == L"--zoom" && has_value) {
-            options.zoom = std::stoi(arguments[++i]);
+            is_valid &= read_number(arguments[++i], -100, 100, options.zoom);
         } else if (argument == L"--wait" && has_value) {
-            options.wait = std::stoi(arguments[++i]);
+            is_valid &= read_number(arguments[++i], 0, 600'000, options.wait);
         } else if (argument == L"--thumbnail" && has_value) {
-            options.thumbnail = std::stoi(arguments[++i]);
+            is_valid &= read_number(arguments[++i], 1, 4096, options.thumbnail);
         } else if (argument == L"--stress" && has_value) {
-            options.stress = std::stoi(arguments[++i]);
+            is_valid &= read_number(arguments[++i], 1, 1'000'000, options.stress);
         } else if (argument == L"--size" && has_value) {
-            if (::swscanf_s(arguments[++i].c_str(), L"%dx%d", &options.width, &options.height) != 2) {
-                return std::nullopt;
-            }
+            is_valid &= read_size(arguments[++i], options.width, options.height);
         } else if (!argument.starts_with(L"--") && options.file.empty()) {
             options.file = argument;
         } else {
             return std::nullopt;
         }
     }
-    const bool is_complete = !options.file.empty() && (options.thumbnail == 0 || !options.png.empty());
+    const bool is_complete = is_valid && !options.file.empty() && (options.thumbnail == 0 || !options.png.empty());
     return is_complete ? std::optional{options} : std::nullopt;
 }
 
@@ -272,10 +291,10 @@ void save_window(HWND window, const Options& options)
     const HDC memory = ::CreateCompatibleDC(screen);
     const HBITMAP bitmap = ::CreateCompatibleBitmap(screen, options.width, options.height);
     const HGDIOBJ previous = ::SelectObject(memory, bitmap);
-    ::PrintWindow(window, memory, PW_RENDERFULLCONTENT);
+    const bool printed = ::PrintWindow(window, memory, PW_RENDERFULLCONTENT) != FALSE;
     ::SelectObject(memory, previous);
 
-    const HRESULT result = guarded([&] { save_png(bitmap, WICBitmapIgnoreAlpha, options.png); });
+    const HRESULT result = !printed ? E_FAIL : guarded([&] { save_png(bitmap, WICBitmapIgnoreAlpha, options.png); });
     ::DeleteObject(bitmap);
     ::DeleteDC(memory);
     ::ReleaseDC(nullptr, screen);
@@ -417,6 +436,9 @@ void run(const Options& options)
     } else {
         pump_for(*handler.Get(), std::chrono::milliseconds{options.wait});
         save_window(frame, options);
+        constexpr std::array names{L"nothing", L"picture", L"document", L"source", L"message"};
+        const auto content = static_cast<std::size_t>(::SendMessageW(preview, PreviewWindow::is_loaded, 0, 0));
+        ::wprintf(L"shows: %ls\n", names.at(content));
     }
     ::SetWindowLongPtrW(frame, GWLP_USERDATA, 0);
     check(handler->Unload());

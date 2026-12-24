@@ -44,8 +44,12 @@ constexpr Area areas[]{
     bool found = false;
     for (const Area& area : areas) {
         if (wanted.empty() || area.name == wanted) {
-            area.run();
             found = true;
+            try {
+                area.run();
+            } catch (const RequirementFailed&) {
+                std::printf("The other tests of \"%s\" did not run\n", area.name.data());
+            }
         }
     }
     if (!found) {

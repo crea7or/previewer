@@ -53,16 +53,16 @@ void test_markdown()
     const auto text = [](const Block& block) { return block.cells.at(0).text; };
 
     auto document = parse_markdown(L"# Hi *there*\n\nA **b** `c` [d](https://e) &amp; &#x41;");
-    CHECK(document.blocks.size() == 2);
+    REQUIRE(document.blocks.size() == 2);
     CHECK(document.blocks[0].kind == BlockKind::heading && document.blocks[0].level == 1);
     CHECK(text(document.blocks[0]) == L"Hi there");
     CHECK(text(document.blocks[1]) == L"A b c d & A");
-    CHECK(document.blocks[1].cells[0].spans.size() == 3);
+    REQUIRE(document.blocks[1].cells[0].spans.size() == 3);
     CHECK(document.links.at(0) == L"https://e");
     CHECK(document.anchors.at(0).name == L"hi-there");
 
     document = parse_markdown(L"3. a\n4. b\n   - c\n\n- [x] d\n- [ ] e\n-");
-    CHECK(document.blocks.size() == 6);
+    REQUIRE(document.blocks.size() == 6);
     CHECK(document.blocks[0].marker.number == 3);
     CHECK(document.blocks[1].marker.number == 4);
     CHECK(document.blocks[2].marker.kind == ListMarker::Kind::bullet);
@@ -72,28 +72,28 @@ void test_markdown()
     CHECK(document.blocks[5].marker.kind == ListMarker::Kind::bullet);
 
     document = parse_markdown(L"| a | b |\n|---|--:|\n| 1 | 2 |\n");
-    CHECK(document.tables.size() == 1);
+    REQUIRE(document.tables.size() == 1);
     CHECK(document.blocks.size() == 2 && document.blocks[0].header && !document.blocks[1].header);
     CHECK(document.blocks[1].cells.at(1).alignment == Alignment::right);
 
     document = parse_markdown(L"```cpp\nint a;\n\nreturn;\n```");
-    CHECK(document.blocks.size() == 1);
+    REQUIRE(document.blocks.size() == 1);
     CHECK(text(document.blocks[0]) == L"int a;\n\nreturn;");
-    CHECK(document.blocks[0].tokens.size() == 2);
+    REQUIRE(document.blocks[0].tokens.size() == 2);
 
     std::wstring long_code = L"```\n";
     for (int i = 0; i < 200; ++i) {
         long_code += L"x\n";
     }
     document = parse_markdown(long_code + L"```");
-    CHECK(document.blocks.size() == 4);
+    REQUIRE(document.blocks.size() == 4);
     CHECK(!document.blocks[0].continues && document.blocks[1].continues);
 
     document = parse_markdown(L"> [!WARNING]\n> careful\n\n> plain\n> > nested");
-    CHECK(document.blocks.size() == 4);
+    REQUIRE(document.blocks.size() == 4);
     CHECK(text(document.blocks[0]) == L"Warning");
     CHECK(document.blocks[0].quotes.at(0).color == ThemeColor::warning);
-    CHECK(document.blocks[3].quotes.size() == 2);
+    REQUIRE(document.blocks[3].quotes.size() == 2);
 
     document = parse_markdown(L"a ![alt](x.png) b\n\n![p](data:image/png;base64,AAAA)");
     CHECK(text(document.blocks.at(0)) == L"a alt b");

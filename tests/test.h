@@ -1,5 +1,6 @@
 #pragma once
-// Unit and robustness tests. No framework: CHECK records a failure and goes on.
+// Unit and robustness tests. No framework: CHECK records a failure and goes on,
+// REQUIRE stops.
 // To add an area, write its file and its line in main.cpp and CMakeLists.txt.
 
 #include "core/document_view.h"
@@ -19,7 +20,18 @@
         }                                                                       \
     } while (false)
 
+// For what the checks after it rely on: a failure ends the tests of this area.
+#define REQUIRE(condition)                                                      \
+    do {                                                                        \
+        if (!(condition)) {                                                     \
+            ::previewer::tests::report_failure(__FILE__, __LINE__, #condition); \
+            throw ::previewer::tests::RequirementFailed{};                      \
+        }                                                                       \
+    } while (false)
+
 namespace previewer::tests {
+
+struct RequirementFailed {};
 
 using namespace std::string_literals;
 

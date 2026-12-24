@@ -21,6 +21,9 @@
 
 namespace previewer {
 
+// What a window shows. For tests and tools.
+enum class Content { nothing, picture, document, source, message };
+
 class PreviewWindow {
 public:
     PreviewWindow(HWND parent, const RECT& bounds, std::shared_ptr<Graphics> graphics, const Theme& theme,
@@ -41,7 +44,7 @@ public:
     void show_later(std::function<Preview()> load);
 
     // Sent to the window: returns 1 if the document is there.
-    static constexpr UINT is_loaded = WM_APP + 6;
+    static constexpr UINT is_loaded = WM_APP + 6;  // returns a Content
 
     void set_parent(HWND parent, const RECT& bounds);
     void set_bounds(const RECT& bounds);
@@ -117,6 +120,7 @@ private:
     void poll_views();
     void replace_with_source();
     void on_paint_error(HRESULT error);
+    [[nodiscard]] Content content() const;
     void paint_failure(HDC dc) const noexcept;
 
     void ensure_device();

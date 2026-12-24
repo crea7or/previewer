@@ -336,7 +336,7 @@ void test_late_fonts(HWND parent)
         return window;
     };
     const auto is_loaded = [](const PreviewWindow& window) {
-        return ::SendMessageW(window.handle(), PreviewWindow::is_loaded, 0, 0) == 1;
+        return ::SendMessageW(window.handle(), PreviewWindow::is_loaded, 0, 0) != 0;
     };
     const auto still_open = open();
     auto window = open();
@@ -463,6 +463,9 @@ void test_paint_errors(PreviewWindow& window)
             paint();
             press(window, 'A', VK_CONTROL);
             const std::wstring text = window.selected_text();
+            const auto content = static_cast<Content>(::SendMessageW(window.handle(), PreviewWindow::is_loaded, 0, 0));
+            CHECK((content == Content::message) == (failures > 1 && !has_source));
+            CHECK((content == Content::source) == (failures > 1 && has_source));
             window.show(preview_of(L"a.txt", "next"));
             paint();
             press(window, 'A', VK_CONTROL);

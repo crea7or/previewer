@@ -439,6 +439,20 @@ void PreviewWindow::on_paint()
     }
 }
 
+Content PreviewWindow::content() const
+{
+    if (!page_.view()) {
+        return gave_up_ ? Content::message : Content::nothing;
+    }
+    if (page_.view()->has_canvas()) {
+        return Content::picture;
+    }
+    if (make_source_ && !showing_source_) {
+        return Content::document;
+    }
+    return page_.has_text() ? Content::source : Content::message;
+}
+
 // A lost device is normal. After anything else, try again once and then show the source.
 void PreviewWindow::on_paint_error(HRESULT error)
 {
@@ -493,7 +507,7 @@ LRESULT PreviewWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam
     case SearchBar::closed: close_search(); return 0;
     case OutlinePanel::chosen: go_to_entry(static_cast<std::size_t>(wparam)); return 0;
     case OutlinePanel::closed: close_outline(); return 0;
-    case is_loaded: return page_.view() ? 1 : 0;
+    case is_loaded: return static_cast<LRESULT>(content());
     case WM_SETCURSOR:
         if (LOWORD(lparam) == HTCLIENT && on_set_cursor()) {
             return TRUE;
