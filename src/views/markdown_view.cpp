@@ -4,15 +4,17 @@
 // Only heights are kept. DirectWrite layouts exist for the visible blocks alone.
 
 #include "core/error.h"
+#include "views/embedded_images.h"
 #include "views/highlights.h"
-#include "views/image.h"
 #include "views/markdown_document.h"
 #include "views/views.h"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <numeric>
+#include <utility>
 
 namespace previewer {
 namespace {
@@ -28,6 +30,9 @@ constexpr float min_text_width = 40.0F;
 constexpr float marker_gap = 8.0F;
 constexpr std::uint32_t measured_table_rows = 50;  // rows that decide the column widths
 
+// Most pictures are ready within this time, so that the text does not move when they appear.
+constexpr std::chrono::milliseconds patience{100};
+
 [[nodiscard]] constexpr DWRITE_TEXT_ALIGNMENT to_dwrite(Alignment alignment) noexcept
 {
     switch (alignment) {
@@ -41,7 +46,8 @@ constexpr std::uint32_t measured_table_rows = 50;  // rows that decide the colum
 class MarkdownView final : public DocumentView {
 public:
     MarkdownView(MarkdownDocument document, std::shared_ptr<Graphics> graphics)
-        : document_{std::move(document)}, graphics_{std::move(graphics)}, images_(document_.images.size())
+        : document_{std::move(document)}, graphics_{std::move(graphics)}, images_{document_.images},
+          bitmaps_(document_.images.size())
     {
         const std::wstring body = L"Segoe UI";
         body_format_ = graphics_->make_format(body, body_size, DWRITE_FONT_WEIGHT_NORMAL, 1.15F);
@@ -51,6 +57,11 @@ public:
             heading_formats_[i] = graphics_->make_format(body, heading_sizes[i], DWRITE_FONT_WEIGHT_SEMI_BOLD);
         }
         positions_.reserve(document_.blocks.size());
+        for (std::size_t i = 0; i < document_.blocks.size(); ++i) {
+            if (document_.blocks[i].kind == BlockKind::image) {
+                image_blocks_.push_back(i);
+            }
+        }
     }
 
     void attach_device(ID2D1RenderTarget& target, const BrushSet& brushes, const Theme&) override
@@ -62,9 +73,7 @@ public:
     void detach_device() noexcept override
     {
         visible_.clear();
-        for (Image& image : images_) {
-            image.bitmap.Reset();
-        }
+        std::ranges::fill(bitmaps_, nullptr);
         brushes_.reset();
         target_.Reset();
     }
@@ -73,6 +82,9 @@ public:
 
     double layout(float width, float height, double y) override
     {
+        for (const Change& change : std::exchange(changes_, {})) {
+            y += change.old_bottom <= y ? change.growth : 0.0;
+        }
         if (width == width_) {
             return y;
         }
@@ -117,6 +129,27 @@ public:
             measure_next();
         }
         return !complete();
+    }
+
+    // Pictures that are not ready in time appear later.
+    [[nodiscard]] bool is_busy() const noexcept override { return images_.is_busy(); }
+
+    Progress poll() override
+    {
+        const std::size_t index = images_.done();
+        if (!images_.advance(std::chrono::milliseconds{0}) || image_blocks_[index] >= positions_.size()) {
+            return Progress::none;
+        }
+        const std::size_t block = image_blocks_[index];
+        const double old_bottom = positions_[block].bottom();
+        positions_[block].height = measure(block);
+        const double growth = positions_[block].bottom() - old_bottom;
+        for (std::size_t i = block + 1; i < positions_.size(); ++i) {
+            positions_[i].top += growth;
+        }
+        changes_.push_back(Change{old_bottom, growth});
+        visible_.clear();
+        return Progress::resized;
     }
 
     void prepare(const Viewport& viewport) override
@@ -297,10 +330,10 @@ private:
         std::vector<CellLayout> cells;
         ComPtr<IDWriteTextLayout> marker;
     };
-    struct Image {
-        bool decoded = false;
-        DecodedImage source;
-        ComPtr<ID2D1Bitmap> bitmap;
+    // A block that became higher or lower when its picture was ready.
+    struct Change {
+        double old_bottom = 0.0;
+        double growth = 0.0;
     };
 
     // Index of the first piece of a block, or of the next block that has one.
@@ -351,7 +384,7 @@ private:
         const Block& block = document_.blocks[index];
         switch (block.kind) {
         case BlockKind::rule: return 1.0F;
-        case BlockKind::image: return image_size(block).height;
+        case BlockKind::image: return image_height(block);
         case BlockKind::code: {
             const float padding = (block.continues ? 0.0F : code_padding) + (is_code_continued(index) ? 0.0F : code_padding);
             return text_height(block, 0, text_width(block) - 2.0F * code_padding) + padding;
@@ -460,18 +493,29 @@ private:
         return columns;
     }
 
-    [[nodiscard]] D2D1_SIZE_F image_size(const Block& block)
+    [[nodiscard]] float image_height(const Block& block)
     {
-        Image& image = images_[block.image];
-        if (!image.decoded) {
-            image.source = decode_base64_image(document_.images[block.image]);
-            image.decoded = true;
+        const auto start = std::chrono::steady_clock::now();
+        const auto left = [&] {
+            return patience_ - std::chrono::floor<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+        };
+        while (images_.done() <= block.image && left().count() > 0 && images_.advance(left())) {
         }
-        if (!image.source.pixels) {
-            return D2D1::SizeF(0.0F, 0.0F);
+        patience_ = std::max(left(), std::chrono::milliseconds{0});
+
+        const DecodedImage& image = images_[block.image];
+        if (image.empty()) {
+            return metrics_of(*make_alternative(block).Get()).height;
         }
-        const float fit = std::min(1.0F, text_width(block) / image.source.width);
-        return D2D1::SizeF(image.source.width * fit, image.source.height * fit);
+        return image.size.height * std::min(1.0F, text_width(block) / image.size.width);
+    }
+
+    // In place of a picture that is not ready or cannot be shown.
+    [[nodiscard]] ComPtr<IDWriteTextLayout> make_alternative(const Block& block) const
+    {
+        const std::wstring& text = document_.images[block.image].alternative;
+        return graphics_->make_layout(text.empty() ? std::wstring_view{L"Picture"} : std::wstring_view{text},
+                                      *body_format_.Get(), text_width(block));
     }
 
     // --- preparing ---------------------------------------------------------
@@ -483,7 +527,17 @@ private:
         const float left = page_margin + block.indent;
         switch (block.kind) {
         case BlockKind::rule: break;
-        case BlockKind::image: prepare_bitmap(images_[block.image]); break;
+        case BlockKind::image:
+            if (images_[block.image].empty()) {
+                visible.cells.push_back(CellLayout{.layout = make_alternative(block), .x = left});
+                if (brushes_) {
+                    check(visible.cells.back().layout->SetDrawingEffect((*brushes_)[ThemeColor::muted],
+                                                                        DWRITE_TEXT_RANGE{0, UINT32_MAX}));
+                }
+            } else {
+                prepare_bitmap(block.image);
+            }
+            break;
         case BlockKind::table_row: {
             const auto& columns = columns_of(block.table);
             float x = left;
@@ -542,10 +596,14 @@ private:
         }
     }
 
-    void prepare_bitmap(Image& image) const
+    void prepare_bitmap(std::size_t index)
     {
-        if (target_ && image.source.pixels && !image.bitmap) {
-            check(target_->CreateBitmapFromWicBitmap(image.source.pixels.Get(), nullptr, &image.bitmap));
+        const DecodedImage& image = images_[index];
+        if (target_ && !bitmaps_[index]) {
+            const auto properties = D2D1::BitmapProperties(
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0F, 96.0F);
+            check(target_->CreateBitmap(D2D1::SizeU(image.width, image.height), image.pixels.data(), image.width * 4,
+                                        properties, &bitmaps_[index]));
         }
     }
 
@@ -587,9 +645,9 @@ private:
             break;
         case BlockKind::table_row: paint_table_grid(target, block, left, top, bottom); break;
         case BlockKind::image:
-            if (const Image& image = images_[block.image]; image.bitmap) {
-                const float width = std::min(image.source.width, right - left);
-                target.DrawBitmap(image.bitmap.Get(), D2D1::RectF(left, top, left + width, bottom));
+            if (ID2D1Bitmap* const bitmap = bitmaps_[block.image].Get(); bitmap != nullptr) {
+                const float width = std::min(images_[block.image].size.width, right - left);
+                target.DrawBitmap(bitmap, D2D1::RectF(left, top, left + width, bottom));
             }
             break;
         case BlockKind::paragraph: break;
@@ -703,7 +761,11 @@ private:
     float width_ = 0.0F;
     std::vector<Position> positions_;  // of the blocks measured so far
     std::vector<std::vector<float>> table_columns_;
-    std::vector<Image> images_;
+    EmbeddedImages images_;
+    std::vector<ComPtr<ID2D1Bitmap>> bitmaps_;
+    std::vector<std::size_t> image_blocks_;  // of each image
+    std::vector<Change> changes_;            // since the last layout
+    std::chrono::milliseconds patience_ = patience;
 
     ComPtr<ID2D1RenderTarget> target_;
     std::optional<BrushSet> brushes_;

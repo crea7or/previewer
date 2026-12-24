@@ -5,6 +5,7 @@
 #include "worker/image_scaler.h"
 #include "worker/picture_channel.h"
 #include "worker/svg_guard.h"
+#include "worker/web_image.h"
 
 #include <windows.h>
 
@@ -150,7 +151,8 @@ private:
     if (channel.kind == PictureKind::svg) {
         return load_svg(std::string_view{content, size});
     }
-    RasterImage image = decode_image(std::as_bytes(std::span{content, size}));
+    const auto bytes = std::as_bytes(std::span{content, size});
+    RasterImage image = channel.kind == PictureKind::web_image ? decode_web_image(bytes) : decode_image(bytes);
     return image.empty() ? nullptr : std::make_unique<ImagePicture>(std::move(image));
 }
 

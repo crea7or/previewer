@@ -94,7 +94,7 @@ void test_markdown()
     document = parse_markdown(L"a ![alt](x.png) b\n\n![p](data:image/png;base64,AAAA)");
     CHECK(text(document.blocks.at(0)) == L"a alt b");
     CHECK(document.blocks.size() == 2 && document.blocks[1].kind == BlockKind::image);
-    CHECK(document.images.at(0) == L"AAAA");
+    CHECK(document.images.at(0).base64 == L"AAAA" && document.images[0].alternative == L"p");
 
     document = parse_markdown(L"![p](data:image/png;base64,AAAA) after");
     CHECK(document.blocks.size() == 2 && text(document.blocks[1]) == L"after");

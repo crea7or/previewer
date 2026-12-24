@@ -57,6 +57,7 @@ DLL and close the preview, so the stream is only used while the preview is being
 | `PreviewWindow` | `core/preview_window.h` | Turns messages into changes of the page, owns the device |
 | `Graphics` | `core/graphics.h` | Direct2D and DirectWrite, shared by all previews of the process |
 | `PictureProcess` | `views/picture_process.h` | Runs the worker for one picture and enforces its limits |
+| `EmbeddedImages` | `views/embedded_images.h` | Has the images inside a document read, one worker after the other |
 
 `PreviewWindow` is in two files: `preview_window.cpp` shows the document, `preview_input.cpp` answers the user.
 
@@ -87,7 +88,8 @@ existing one.
 **A command** needs an entry in the tables of `commands.cpp` and its action in `PreviewWindow::run()`; if it
 is in the menu, also `PreviewWindow::state_of()`.
 
-**A picture format** is read in `src/worker/image_decoder.cpp`, never in the DLL.
+**A picture format** is read in `src/worker/image_decoder.cpp`, never in the DLL. Images inside documents are read in
+`src/worker/web_image.cpp`.
 
 ## Tests
 

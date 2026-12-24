@@ -83,7 +83,7 @@ add_library(previewer_core STATIC
     src/highlight/script_lexers.cpp
     src/views/hex_view.cpp
     src/views/highlights.cpp
-    src/views/image.cpp
+    src/views/embedded_images.cpp
     src/views/json_format.cpp
     src/views/markdown_document.cpp
     src/views/markdown_view.cpp
@@ -99,7 +99,7 @@ add_library(previewer_core STATIC
 target_include_directories(previewer_core PUBLIC src)
 target_link_libraries(previewer_core
     PUBLIC previewer_options
-    PRIVATE md4c d2d1 dwrite windowscodecs crypt32 shell32 user32 gdi32 uxtheme ole32 advapi32 comctl32)
+    PRIVATE md4c d2d1 dwrite crypt32 shell32 user32 gdi32 uxtheme ole32 advapi32 comctl32)
 
 # SVG files and images are read and drawn in a process of their own. It must not use user32 or gdi32:
 # it runs without access to the window system.
@@ -107,9 +107,11 @@ add_executable(previewer_svg
     src/worker/image_decoder.cpp
     src/worker/image_scaler.cpp
     src/worker/picture_worker.cpp
-    src/worker/svg_guard.cpp)
+    src/worker/svg_guard.cpp
+    src/worker/web_image.cpp)
 target_include_directories(previewer_svg PRIVATE src)
-target_include_directories(previewer_svg SYSTEM PRIVATE third_party/bcdec)
+target_include_directories(previewer_svg SYSTEM PRIVATE third_party/bcdec third_party/lunasvg/plutovg/include)
+target_compile_definitions(previewer_svg PRIVATE PLUTOVG_BUILD_STATIC)
 target_link_libraries(previewer_svg PRIVATE previewer_options lunasvg)
 target_link_options(previewer_svg PRIVATE /STACK:8388608)
 

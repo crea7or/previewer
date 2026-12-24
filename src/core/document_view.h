@@ -118,7 +118,7 @@ public:
 
     // For views that finish drawing after prepare(). While one is busy, the window calls
     // poll() from time to time. A view that has failed stays busy.
-    enum class Progress { none, changed, failed };
+    enum class Progress { none, changed, resized, failed };  // resized: call layout() again
     [[nodiscard]] virtual bool is_busy() const noexcept { return false; }
     virtual Progress poll() { return Progress::none; }
 

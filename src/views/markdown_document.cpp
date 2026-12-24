@@ -530,15 +530,17 @@ private:
             return;
         }
         // Replace the alternative text with an image block and go on in a new paragraph.
+        std::wstring alternative;
         if (text_open_) {
             RichText& text = document_.blocks.back().cells.back();
-            text.text.resize(std::min(image_text_start_, text.text.size()));
+            alternative = text.text.substr(std::min(image_text_start_, text.text.size()));
+            text.text.resize(text.text.size() - alternative.size());
             std::erase_if(text.spans, [&](const TextSpan& span) { return span.start >= image_text_start_; });
             if (text.text.empty() && document_.blocks.back().marker.kind == ListMarker::Kind::none) {
                 document_.blocks.pop_back();
             }
         }
-        document_.images.push_back(std::exchange(image_source_, {}));
+        document_.images.push_back(EmbeddedImage{std::exchange(image_source_, {}), std::move(alternative)});
         Block& block = add_block(BlockKind::image, 10.0F);
         block.image = static_cast<std::uint32_t>(document_.images.size() - 1);
         block.cells.emplace_back();

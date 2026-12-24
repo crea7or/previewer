@@ -4,7 +4,7 @@
 |---|---|---|---|
 | [md4c](https://github.com/mity/md4c) | master at `f9e5eb2` (after 0.6.0) | MIT | Markdown parsing |
 | [lunasvg](https://github.com/sammycage/lunasvg) | main at `470e78e` (after 3.5.0) | MIT | SVG parsing and rendering |
-| [plutovg](https://github.com/sammycage/plutovg) | main at `557a818` (after 1.3.3) | MIT; contains FreeType raster code (FreeType License) and stb (MIT / public domain) | 2D rasterizer used by lunasvg |
+| [plutovg](https://github.com/sammycage/plutovg) | main at `557a818` (after 1.3.3) | MIT; contains FreeType raster code (FreeType License) and stb (MIT / public domain) | 2D rasterizer used by lunasvg; its image reader (stb) also reads the images embedded in Markdown |
 | [bcdec](https://github.com/iOrange/bcdec) | main at `80859ed` (0.985) | MIT or public domain | Compressed textures in DDS images |
 
 Only the sources needed for the build are kept. The licence texts are installed to `dist\licenses`.

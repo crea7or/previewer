@@ -82,12 +82,17 @@ struct Anchor {
     std::uint32_t block = 0;
 };
 
+struct EmbeddedImage {
+    std::wstring base64;  // from a "data:" address
+    std::wstring alternative;
+};
+
 struct MarkdownDocument {
     std::vector<Block> blocks;
     std::vector<std::wstring> links;
     std::vector<Table> tables;
-    std::vector<std::wstring> images;  // base64 payloads of "data:" images
-    std::vector<Anchor> anchors;       // headings, for "#name" links
+    std::vector<EmbeddedImage> images;
+    std::vector<Anchor> anchors;  // headings, for "#name" links
 };
 
 // Small files can describe huge documents: short table rows are filled up with empty cells.

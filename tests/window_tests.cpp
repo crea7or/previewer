@@ -11,6 +11,7 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -456,6 +457,52 @@ void report_search_speed(PreviewWindow& window)
     }
 }
 
+// The worker reads the pictures inside a document. The view goes on without them until they are ready.
+void test_embedded_images()
+{
+    const std::string png = "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==";
+    const auto open = [](const std::string& text) {
+        auto view = preview_of(L"a.md", text).view;
+        view->layout(600.0F, 400.0F, 0.0);
+        const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+        while (view->is_busy() && std::chrono::steady_clock::now() < stop) {
+            if (view->poll() == DocumentView::Progress::resized) {
+                view->layout(600.0F, 400.0F, 0.0);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{2});
+        }
+        CHECK(!view->is_busy());
+        return view;
+    };
+    const auto end_of = [](DocumentView& view) { return view.locate(view.text().size()).y; };
+
+    const std::string image = "![Dot](data:image/png;base64," + png + ")\n\n";
+    const auto shown = open(image + "end");
+    const auto failed = open("![Dot](data:image/png;base64,AAAA)\n\nend");
+    CHECK(end_of(*failed) > end_of(*shown) + 5.0);  // a line of text is higher than the five pixels
+    CHECK(!open("![](data:image/png;base64,AAAA)")->is_busy());
+
+    // More than the view waits for: the text keeps its place when pictures above it appear.
+    std::string many;
+    for (int i = 0; i < 40; ++i) {
+        many += image;
+    }
+    auto view = preview_of(L"a.md", many + "end\n").view;
+    view->layout(600.0F, 400.0F, 0.0);
+    double y = end_of(*view);
+    CHECK(view->is_busy());
+    const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds{20};
+    while (view->is_busy() && std::chrono::steady_clock::now() < stop) {
+        if (view->poll() == DocumentView::Progress::resized) {
+            y = view->layout(600.0F, 400.0F, y);
+            CHECK(std::abs(y - end_of(*view)) < 0.01);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    CHECK(!view->is_busy());
+    CHECK(std::abs(end_of(*view) - end_of(*open(many + "end\n"))) < 0.01);
+}
+
 // Explorer can close a preview from within any call to the stream of the file.
 void test_closing_while_opening(HWND parent)
 {
@@ -536,6 +583,7 @@ void test_window()
             test_settings(parent);
             test_late_fonts(parent);
             test_closing_while_opening(parent);
+            test_embedded_images();
             ::DestroyWindow(parent);
         });
         CHECK(SUCCEEDED(result));

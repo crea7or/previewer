@@ -320,6 +320,7 @@ void PreviewWindow::poll_views()
         switch (page_.view()->poll()) {
         case DocumentView::Progress::none: break;
         case DocumentView::Progress::changed: invalidate(); break;
+        case DocumentView::Progress::resized: relayout(); break;
         case DocumentView::Progress::failed: replace_with_source(); break;
         }
     }

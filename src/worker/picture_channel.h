@@ -10,7 +10,11 @@
 
 namespace previewer {
 
-enum class PictureKind : std::uint32_t { svg, image };  // what decode_image() reads
+enum class PictureKind : std::uint32_t {
+    svg,
+    image,      // what decode_image() reads
+    web_image,  // what decode_web_image() reads
+};
 enum class PictureRequest : std::uint32_t { load, render };
 enum class PictureStatus : std::uint32_t { working, done, failed };
 

@@ -96,6 +96,9 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
   5 seconds or 768 MB show their source. Text in a drawing cannot be selected; press `S` for the source.
 - DDS: the largest level of the first texture is shown. PSD: the finished picture that Photoshop saves with
   "Maximize compatibility", not the single layers; Lab colours and 32-bit channels are not supported.
+- Embedded images can be PNG, JPEG or GIF with up to 8192 pixels on a side. The alternative text is shown until
+  an image is ready, and in place of an image that cannot be shown.
+- Markdown with more than 500,000 blocks and table cells is shown as source.
 - Images can have up to 100 million pixels and 256 MB, for a thumbnail 64 MB.
 - Programs: a digital signature is mentioned, but not verified. Up to 10,000 imported and 10,000 exported
   functions are listed.
