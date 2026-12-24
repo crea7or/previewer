@@ -444,6 +444,14 @@ def main(): pass
     is(Language::yaml, L"a: 1\nb:\n  c: 2\n- d: 3\n# e: 4\n", L"0 a, 0 b");
     is(Language::json, L"{\"a\": {\"b\": 1}, // \"x\": 1\n\"c\\\"\": [\"d\"]}", L"0 a, 0 c\\\"");
     is(Language::markdown, L"# One\n```\n# not this\n```\n### Three ###\n#none", L"0 One, 2 Three");
+    is(Language::markdown, L"# C#\n````text\n```\n# not this\n````\n   # F# #\n    # code\n<!--\n# hidden\n-->\n# #\n# Last", L"0 C#, 0 F#, 0 Last");
+    is(Language::json, L"{\n/* \"old\": 1, } */\n'one': 1, two: {x: 2}, \"three\"\n: [], true: 1, 'a\"}': \"b\", // four: 4\nfive : 5}",
+       L"0 one, 0 two, 0 three, 0 true, 0 a\"}, 0 five");
+    is(Language::toml, L"a = [\n  [1, 2],\n  [\"x\"],\n[3],\n]\n[server]\n  [server.b] # c\n[[item]]", L"0 server, 0 server.b, 0 item");
+    is(Language::shell, L"cat <<EOF\nfake() {\nEOF\nreal() { echo; }\ncat <<-'X'\n\tfake2() {\n\tX\nlast() { :; }", L"0 real, 0 last");
+    is(Language::javascript, L"export const twice = x => x * 2", L"0 twice");
+    is(Language::typescript, L"const a = 1\nconst twice = (x: number) => x * 2\n", L"0 twice");
+    is(Language::go, L"package main\ntype Name string", L"0 Name");
     CHECK(!has_symbols(Language::plain));
 }
 

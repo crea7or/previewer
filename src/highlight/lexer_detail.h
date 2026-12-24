@@ -80,7 +80,8 @@ public:
     }
 
     // For searches through the rest of the line that change nothing if they fail. A line made of failing
-    // searches would take time proportional to the square of its length, so there are only a few.
+    // searches would take time proportional to the square of its length, so there are only a few. After that some colours
+    // are missing in the rest of the line, for example those of code in Markdown.
     [[nodiscard]] bool may_search() const noexcept { return failed_searches_ < max_failed_searches; }
     void search_failed() noexcept { ++failed_searches_; }
 

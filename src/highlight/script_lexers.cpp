@@ -404,12 +404,15 @@ private:
     // if the end may be indented.
     enum Mode : std::uint8_t { code, double_quoted, single_quoted, escaped_quoted, here_document };
 
-    [[nodiscard]] LexState continue_here_document() noexcept
+    [[nodiscard]] LexState continue_here_document()
     {
         if (state_.outer != 0) {
             scanner_.skip_while(is_space);
         }
-        return scanner_.rest() == scanner_.text().substr(state_.data, state_.count) ? LexState{} : state_;
+        const bool is_end = scanner_.rest() == scanner_.text().substr(state_.data, state_.count);
+        scanner_.move_to_end();
+        scanner_.emit(begin_, string);
+        return is_end ? LexState{} : state_;
     }
 
     void lex_item()

@@ -148,6 +148,9 @@ public:
             }
             ++position_;
         }
+        if (position_ >= code_.size() && statement_.nesting == 0 && (is_script() || grammar_.lines_end)) {
+            end_statement();  // the last line may have no line break
+        }
         return std::move(symbols_);
     }
 
@@ -795,7 +798,10 @@ private:
         const bool hidden = !tokens.empty() && tokens.front().start <= first &&
                             (tokens.front().kind == TokenKind::comment ||
                              (tokens.front().kind == TokenKind::string && (continues || !how.keep_strings)));
-        if (!hidden) {
+        // An array of TOML can have lines that look like the header of a table.
+        const bool is_array = language == Language::toml && (tokens.empty() || tokens.front().start != first ||
+                                                             tokens.front().kind != TokenKind::type);
+        if (!hidden && !is_array) {
             if (auto symbol = how.rule(line)) {
                 symbol->position = begin;
                 symbol->level = language == Language::python ? levels.level_of(symbol->level) : symbol->level;
@@ -810,22 +816,25 @@ private:
 [[nodiscard]] std::vector<Symbol> scan_markdown(std::wstring_view text)
 {
     std::vector<Symbol> symbols;
-    std::wstring_view fence;
+    std::vector<Token> tokens;
+    LexState state;
     for (std::size_t begin = 0; begin < text.size() && symbols.size() < max_symbols;) {
         const std::size_t end = std::min(text.find(L'\n', begin), text.size());
-        const auto line = trimmed(text.substr(begin, end - begin));
-        const bool is_fence = line.starts_with(L"```") || line.starts_with(L"~~~");
-        if (is_fence && fence.empty()) {
-            fence = line.substr(0, 3);
-        } else if (!fence.empty()) {
-            if (line.starts_with(fence)) {
-                fence = {};
-            }
-        } else if (const std::size_t level = std::min(line.find_first_not_of(L'#'), line.size());
-                   level >= 1 && level <= 6 && level < line.size() && is_space(line[level])) {
+        tokens.clear();
+        state = lex_line(Language::markdown, text, LineRange{begin, end}, state, tokens);
+        const auto whole_line = text.substr(begin, end - begin);
+        const auto line = trimmed(whole_line);
+        // The lexer knows what is in code and comments. More than three spaces also mean code.
+        const bool is_heading = !tokens.empty() && tokens.front().kind == TokenKind::type && line.starts_with(L'#') &&
+                                whole_line.find_first_not_of(L' ') <= 3 &&
+                                tokens.front().start == begin + whole_line.find(L'#');
+        if (is_heading) {
+            const std::size_t level = std::min(line.find_first_not_of(L'#'), line.size());
             auto title = trimmed(line.substr(level));
-            while (title.ends_with(L'#')) {
-                title.remove_suffix(1);
+            // Marks at the end belong to the heading only after a space: "# C#".
+            const std::size_t last = title.find_last_not_of(L'#');
+            if (last == std::wstring_view::npos || is_space(title[last])) {
+                title = title.substr(0, last + 1);  // npos + 1 is 0
             }
             if (auto symbol = make_symbol(title, static_cast<int>(level) - 1)) {
                 symbol->position = begin;
@@ -841,32 +850,50 @@ private:
 [[nodiscard]] std::vector<Symbol> scan_json(std::wstring_view text)
 {
     std::vector<Symbol> symbols;
+    std::vector<Token> tokens;
+    LexState state;
     std::size_t depth = 0;
-    for (std::size_t i = 0; i < text.size() && symbols.size() < max_symbols; ++i) {
-        const wchar_t ch = text[i];
-        if (ch == L'{' || ch == L'[') {
-            ++depth;
-        } else if (ch == L'}' || ch == L']') {
-            depth -= depth > 0 ? 1U : 0U;
-        } else if (ch == L'/' && i + 1 < text.size() && text[i + 1] == L'/') {
-            i = std::min(text.find(L'\n', i), text.size());
-        } else if (ch == L'"') {
-            const std::size_t start = i++;
-            while (i < text.size() && text[i] != L'"') {
-                i += text[i] == L'\\' ? 2U : 1U;
-            }
-            const std::size_t end = std::min(i, text.size());
-            std::size_t next = end + 1;
-            while (next < text.size() && is_space(text[next])) {
-                ++next;
-            }
-            if (depth == 1 && next < text.size() && text[next] == L':') {
-                if (auto symbol = make_symbol(text.substr(start + 1, end - start - 1))) {
-                    symbol->position = start;
-                    symbols.push_back(std::move(*symbol));
-                }
+    const auto count_brackets = [&](std::size_t from, std::size_t to) {
+        for (const wchar_t ch : text.substr(from, to - from)) {
+            if (ch == L'{' || ch == L'[') {
+                ++depth;
+            } else if (ch == L'}' || ch == L']') {
+                depth -= depth > 0 ? 1U : 0U;
             }
         }
+    };
+    const auto is_name = [&text](const Token& token) {
+        if (token.kind != TokenKind::string && token.kind != TokenKind::attribute) {
+            return false;
+        }
+        std::size_t next = std::size_t{token.start} + token.length;
+        while (next < text.size() && is_space(text[next])) {
+            ++next;  // the colon can be on another line
+        }
+        return next < text.size() && text[next] == L':';
+    };
+    for (std::size_t begin = 0; begin < text.size() && symbols.size() < max_symbols;) {
+        const std::size_t end = std::min(text.find(L'\n', begin), text.size());
+        tokens.clear();
+        state = lex_line(Language::json, text, LineRange{begin, end}, state, tokens);
+        std::size_t position = begin;
+        for (const Token& token : tokens) {
+            count_brackets(position, token.start);
+            position = std::size_t{token.start} + token.length;
+            if (depth != 1 || symbols.size() >= max_symbols || !is_name(token)) {
+                continue;
+            }
+            auto name = text.substr(token.start, token.length);
+            if (name.size() >= 2 && (name.front() == L'"' || name.front() == L'\'')) {
+                name = name.substr(1, name.size() - 2);
+            }
+            if (auto symbol = make_symbol(name)) {
+                symbol->position = token.start;
+                symbols.push_back(std::move(*symbol));
+            }
+        }
+        count_brackets(position, end);
+        begin = end + 1;
     }
     return symbols;
 }
