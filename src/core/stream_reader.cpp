@@ -46,6 +46,30 @@ StreamContent read_stream(IStream& stream, std::size_t limit)
     return content;
 }
 
+StreamSource::StreamSource(IStream& stream) : stream_{&stream}
+{
+    STATSTG stat{};
+    check(stream.Stat(&stat, STATFLAG_NONAME));
+    size_ = stat.cbSize.QuadPart;
+}
+
+std::size_t StreamSource::read(std::uint64_t offset, std::span<std::byte> target)
+{
+    LARGE_INTEGER position{};
+    position.QuadPart = static_cast<LONGLONG>(offset);
+    check(stream_->Seek(position, STREAM_SEEK_SET, nullptr));
+    std::size_t done = 0;
+    while (done < target.size()) {
+        ULONG received = 0;
+        check(stream_->Read(target.data() + done, static_cast<ULONG>(target.size() - done), &received));
+        if (received == 0) {
+            break;
+        }
+        done += received;
+    }
+    return done;
+}
+
 std::wstring stream_name(IStream& stream)
 {
     STATSTG stat{};

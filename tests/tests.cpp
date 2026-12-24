@@ -3,6 +3,7 @@
 #include "core/error.h"
 #include "core/file_type.h"
 #include "core/preview_window.h"
+#include "core/stream_reader.h"
 #include "core/text_decode.h"
 #include "core/text_search.h"
 #include "highlight/css_color.h"
@@ -12,6 +13,7 @@
 #include "shell/thumbnail_provider.h"
 #include "views/json_format.h"
 #include "views/markdown_document.h"
+#include "views/program_file.h"
 #include "views/table_document.h"
 #include "worker/image_scaler.h"
 #include "worker/svg_guard.h"
@@ -116,6 +118,8 @@ void test_file_types()
     CHECK(find_file_type(L"CMakeLists.txt")->language == Language::cmake);
     CHECK(find_file_type(L"notes.txt")->language == Language::plain);
     CHECK(find_file_type(L".editorconfig")->language == Language::ini);
+    CHECK(find_file_type(L"SETUP.EXE")->kind == DocumentKind::program);
+    CHECK(find_file_type(L"a.dll")->kind == DocumentKind::program);
 }
 
 void test_cpp()
@@ -717,6 +721,8 @@ void test_registration()
     CHECK(read(category(L".rs")) == L"{5062ED87-D1C5-4F45-B795-8E567A217584}");
     CHECK(!exists(L"Software\\Classes\\.html"));
     CHECK(!exists(L"Software\\Classes\\.htm"));
+    CHECK(read(category(L".exe")) == read(category(L".rs")));
+    CHECK(read(L"Software\\Classes\\.exe").empty());  // Windows must still know how to start programs
     CHECK(read(category(L"batfile")) == read(category(L".rs")));
     CHECK(read(category(L"cmdfile")) == read(category(L".rs")));
     CHECK(read(L"Software\\Classes\\CLSID\\" + markdown + L"\\InprocServer32") == L"C:\\x\\previewer.dll");
@@ -733,6 +739,7 @@ void test_registration()
     CHECK(!exists(L"Software\\Classes\\.svg"));
     CHECK(!exists(L"Software\\Classes\\CLSID\\" + thumbnails));
     CHECK(!exists(L"Software\\Classes\\.rs"));
+    CHECK(!exists(L"Software\\Classes\\.exe"));
     CHECK(!exists(L"Software\\Classes\\batfile"));
     CHECK(!exists(L"Software\\Classes\\CLSID\\" + markdown));
     ::RegCloseKey(root);
@@ -1498,6 +1505,187 @@ void test_window()
 }
 
 // Random input built from fragments that matter to the lexers and parsers.
+// A block of VS_VERSIONINFO.
+[[nodiscard]] std::string version_block(std::wstring_view name, std::string value, int type, const std::string& children = {})
+{
+    const auto align = [](std::string& bytes) { bytes.resize((bytes.size() + 3) / 4 * 4); };
+    const auto length = static_cast<std::uint32_t>(type == 1 ? value.size() / 2 : value.size());
+    std::string block = little(0, 2) + little(length, 2) + little(static_cast<std::uint32_t>(type), 2) +
+                        std::string{reinterpret_cast<const char*>(name.data()), name.size() * 2} + "\0\0"s;
+    align(block);
+    block += value;
+    align(block);
+    block += children;
+    block.replace(0, 2, little(static_cast<std::uint32_t>(block.size()), 2));
+    align(block);
+    return block;
+}
+
+[[nodiscard]] std::string wide(std::wstring_view text)
+{
+    return std::string{reinterpret_cast<const char*>(text.data()), text.size() * 2} + "\0\0"s;
+}
+
+// A console program with one section, at address 0x1000 in memory and 0x400 in the file.
+[[nodiscard]] std::string program_bytes(bool is_64_bit, bool reproducible = false)
+{
+    std::string file(0x400 + 0x800, '\0');
+    const auto put = [&file](std::size_t place, const std::string& bytes) { file.replace(place, bytes.size(), bytes); };
+    const auto put_section = [&](std::size_t place, const std::string& bytes) { put(0x400 + place, bytes); };
+    const std::uint32_t optional_size = is_64_bit ? 240 : 224;
+    put(0, "MZ");
+    put(0x3C, little(0x80));
+    put(0x80, "PE\0\0"s + little(is_64_bit ? 0x8664 : 0x14C, 2) + little(1, 2) + little(1'000'000'000) + little(0) + little(0) +
+                  little(optional_size, 2) + little(2, 2));
+    constexpr std::size_t optional = 0x98;
+    put(optional, little(is_64_bit ? 0x20B : 0x10B, 2) + "\x0E\x05"s);
+    put(optional + 48, little(6, 2) + little(1, 2));
+    put(optional + 60, little(0x400));
+    put(optional + 68, little(3, 2) + little(0x4160, 2));
+    const std::size_t directories = optional + (is_64_bit ? 112 : 96);
+    put(directories - 4, little(16));
+    put(directories, little(0x1180) + little(0x80));               // exports
+    put(directories + 8, little(0x1000) + little(40));             // imports
+    put(directories + 2 * 8, little(0x1200) + little(0x100));      // resources
+    put(directories + 6 * 8, little(reproducible ? 0x12C0 : 0) + little(28));
+    put(optional + optional_size, ".all\0\0\0\0"s + little(0x900) + little(0x1000) + little(0x800) + little(0x400) +
+                                      std::string(12, '\0') + little(0x60000020));
+
+    const auto address = [is_64_bit](std::uint32_t value, bool by_number = false) {
+        return is_64_bit ? little(value) + little(by_number ? 0x80000000 : 0) : little(by_number ? value | 0x80000000 : value);
+    };
+    put_section(0, little(0x1100) + little(0) + little(0) + little(0x1140) + little(0x1100));
+    put_section(0x100, address(0x1160) + address(12, true));
+    put_section(0x140, "KERNEL32.dll");
+    put_section(0x160, "\0\0ExitProcess"s);
+
+    put_section(0x190, little(5) + little(3) + little(1) + little(0x11C0) + little(0x11D0) + little(0x11D4));
+    put_section(0x1C0, little(0x1300) + little(0) + little(0x11E0));  // the second number is not used
+    put_section(0x1D0, little(0x11D8));
+    put_section(0x1D8, "run");
+    put_section(0x1E0, "OTHER.go");
+
+    const auto folder = [](std::uint32_t entries) { return std::string(14, '\0') + little(entries, 2); };
+    put_section(0x200, folder(2) + little(3) + little(0x80000040) + little(16) + little(0x80000060));
+    put_section(0x240, folder(7));
+    put_section(0x260, folder(1) + little(1) + little(0x80000080));
+    put_section(0x280, folder(1) + little(1033) + little(0xA0));
+    put_section(0x2C0, std::string(12, '\0') + little(16));
+
+    const std::string fixed = little(0xFEEF04BD) + little(0x10000) + little(0x10002) + little(0x30004) + std::string(36, '\0');
+    const std::string texts = version_block(L"FileDescription", wide(L"Test \x202E program"), 1) +
+                              version_block(L"CompanyName", wide(L"Someone"), 1);
+    const std::string version = version_block(L"VS_VERSION_INFO", fixed, 0,
+                                              version_block(L"StringFileInfo", {}, 1, version_block(L"040904b0", {}, 1, texts)));
+    put_section(0x2A0, little(0x1300) + little(static_cast<std::uint32_t>(version.size())));
+    put_section(0x300, version);
+    return file;
+}
+
+[[nodiscard]] std::optional<ProgramFile> program_of(const std::string& bytes)
+{
+    MemorySource source{std::as_bytes(std::span{bytes})};
+    return read_program(source);
+}
+
+[[nodiscard]] std::wstring property_of(const std::vector<ProgramProperty>& properties, std::wstring_view name)
+{
+    const auto found = std::ranges::find(properties, name, &ProgramProperty::name);
+    return found == properties.end() ? L"" : found->value;
+}
+
+void test_programs()
+{
+    for (const bool is_64_bit : {true, false}) {
+        const auto program = program_of(program_bytes(is_64_bit));
+        CHECK(program.has_value());
+        if (!program) {
+            continue;
+        }
+        const auto general = [&program](std::wstring_view name) { return property_of(program->properties, name); };
+        CHECK(program->title == L"Test   program");  // without the character that changes the direction
+        CHECK(general(L"Type") == L"Console program");
+        CHECK(general(L"Processor") == (is_64_bit ? L"x64 (64-bit)" : L"x86 (32-bit)"));
+        CHECK(general(L"Company") == L"Someone");
+        CHECK(general(L"File version") == L"1.2.3.4");
+        CHECK(general(L"Size") == L"3,072 bytes");
+        CHECK(general(L"Built") == L"2001-09-09 01:46 UTC");
+        CHECK(general(L"Linker version") == L"14.05");
+        CHECK(general(L"Needs at least") == L"Windows 7 (6.1)");
+        CHECK(general(L"Digital signature") == L"None in the file");
+        CHECK(program->protection.at(0).value == (is_64_bit ? L"Yes, 64-bit" : L"Yes"));
+        CHECK(program->protection.at(1).value == L"Yes");
+        CHECK(program->protection.at(2).value == L"Yes");
+        CHECK(program->protection.at(3).value == L"No");
+
+        CHECK(program->sections.size() == 1 && program->sections[0].name == L".all");
+        CHECK(program->sections[0].memory_size == 0x900 && program->sections[0].file_size == 0x800);
+        CHECK(program->sections[0].readable && program->sections[0].executable && !program->sections[0].writable);
+        CHECK(program->imports.size() == 1 && program->imports[0].name == L"KERNEL32.dll");
+        CHECK(program->imports[0].functions == (std::vector<std::wstring>{L"ExitProcess", L"#12"}));
+        CHECK(program->exports.size() == 2);
+        CHECK(program->exports[0].number == 5 && program->exports[0].name == L"run" && program->exports[0].forwarded.empty());
+        CHECK(program->exports[1].number == 7 && program->exports[1].name.empty() && program->exports[1].forwarded == L"OTHER.go");
+        CHECK(program->resources.size() == 2);
+        CHECK(program->resources[0].type == L"Icon picture" && program->resources[0].count == 7);
+        CHECK(program->resources[1].type == L"Version" && program->resources[1].count == 1);
+    }
+    const auto reproducible = program_of(program_bytes(true, true));
+    CHECK(reproducible && property_of(reproducible->properties, L"Built") == L"Time not recorded");
+
+    const Preview preview = preview_of(L"a.exe", program_bytes(true));
+    CHECK(preview.view && preview.view->text().find(L"ExitProcess") != std::wstring::npos);
+    CHECK(preview.make_source && preview.make_source()->text().starts_with(L"4D 5A"));
+    CHECK(preview_of(L"a.exe", "not a program").view->text().starts_with(L"6E 6F"));  // shows the bytes
+    CHECK(preview_of(L"a.dll", "MZ").view->text().starts_with(L"4D 5A"));
+
+    // A real one: this program, read as Explorer gives it to the handler.
+    std::array<wchar_t, 1024> path{};
+    ::GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    ComPtr<IStream> stream;
+    CHECK(SUCCEEDED(::SHCreateStreamOnFileEx(path.data(), STGM_READ | STGM_SHARE_DENY_WRITE, 0, FALSE, nullptr, &stream)));
+    if (stream) {
+        StreamSource source{*stream.Get()};
+        const auto self = read_program(source);
+        CHECK(self.has_value());
+        CHECK(self && std::ranges::any_of(self->imports, [](const ImportedLibrary& library) {
+            return ::_wcsicmp(library.name.c_str(), L"KERNEL32.dll") == 0 && library.functions.size() > 10;
+        }));
+    }
+}
+
+// Damage must neither break the reader nor make it slow.
+void test_damaged_programs()
+{
+    const std::string whole = program_bytes(true);
+    for (std::size_t length = 0; length < whole.size(); length += 7) {
+        static_cast<void>(program_of(whole.substr(0, length)));
+    }
+    std::mt19937 random{4242};
+    const std::array programs{whole, program_bytes(false), program_bytes(true, true), program_bytes(false, true)};
+    constexpr std::array<unsigned char, 6> values{0, 1, 0x7F, 0x80, 0xFE, 0xFF};
+    for (int round = 0; round < 10'000; ++round) {
+        std::string damaged = programs[random() % programs.size()];
+        for (auto count = 1 + random() % 8; count > 0; --count) {
+            damaged[0x80 + random() % (damaged.size() - 0x80)] =
+                static_cast<char>(random() % 2 == 0 ? values[random() % values.size()] : random());
+        }
+        const auto program = program_of(damaged);
+        CHECK(!program || (program->exports.size() <= ProgramFile::max_entries && program->sections.size() <= 96));
+        if (program && round % 200 == 0) {
+            CHECK(!make_program_view(*program, Graphics::shared())->text().empty());
+        }
+    }
+
+    // Lists without an end: each descriptor and each entry of the thunk is valid.
+    std::string endless(std::size_t{1} << 20U, '\1');
+    const std::string start = program_bytes(false);
+    endless.replace(0, 0x400, start.substr(0, 0x400));
+    endless.replace(0x98 + 224 + 8, 12, little(0x01010101) + little(0x1000) + little(0x01010101));
+    const auto program = program_of(endless);
+    CHECK(program && program->more_imports);
+}
+
 void test_random_input()
 {
     constexpr auto fragments = std::to_array<std::wstring_view>({
@@ -1595,6 +1783,8 @@ int main()
     test_brackets();
     test_search();
     test_window();
+    test_programs();
+    test_damaged_programs();
     test_random_input();
     report_speed();
     std::printf(failures == 0 ? "All tests passed\n" : "%d checks failed\n", failures);

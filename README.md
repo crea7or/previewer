@@ -1,6 +1,7 @@
 # Previewer
 
-Fast previews of Markdown, source code, tables, SVG and texture images in the Windows Explorer preview pane.
+Fast previews of Markdown, source code, tables, SVG, texture images and programs in the Windows Explorer
+preview pane.
 Select a file, press `Alt+P`, and read it without opening anything.
 
 ![A Markdown file in the preview](docs/markdown.png)
@@ -18,6 +19,8 @@ Select a file, press `Alt+P`, and read it without opening anything.
 - **Helps with reading code.** Outline, matching brackets when you click next to one, and CSS colours shown
   as colours.
 - **Thumbnails** of SVG files and of the images below in folder windows.
+- **Properties of programs.** Version, processor, protection features, sections, and the functions that a
+  program uses or offers. The program is only read, never started.
 - **Remembers.** The zoom of text and the background of pictures stay for the next file.
 - **Light, dark and contrast themes**, following the Windows settings.
 
@@ -58,6 +61,7 @@ pane and end `prevhost.exe` in Task Manager; for thumbnails, close the folder wi
 | Shell, PowerShell, batch | `.sh` `.bash` `.zsh` `.ps1` `.psm1` `.psd1` `.bat` `.cmd` |
 | CMake | `CMakeLists.txt` `.cmake` |
 | Plain text | `.txt` `.text` `.log` |
+| Windows programs: properties, imports and exports | `.exe` `.dll` |
 | Binary, as hexadecimal numbers | `.bin` `.dat`, and any of the above that is not text |
 
 `.html` and `.htm` are left to Windows, which shows the rendered page.
@@ -75,8 +79,8 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
 | `Ctrl` + `C`, `Ctrl` + `Insert` | Copy |
 | `Ctrl` + `F` | Search; `Enter` or `F3` for the next match, with `Shift` for the previous one |
 | `Esc` | Close the search box, or clear the selection |
-| `S` | Markdown, SVG, tables, JSON written on one line: switch between the formatted view and the source. Images: show the bytes |
-| `O` | Markdown and code: list the headings, classes and functions, to jump to them |
+| `S` | Markdown, SVG, tables, JSON written on one line: switch between the formatted view and the source. Images, programs: show the bytes |
+| `O` | Markdown, code, programs: list the headings, classes and functions, to jump to them |
 | `B` | SVG, images: light or dark background |
 
 ## Known limits
@@ -90,6 +94,8 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
 - DDS: the largest level of the first texture is shown. PSD: the finished picture that Photoshop saves with
   "Maximize compatibility", not the single layers; Lab colours and 32-bit channels are not supported.
 - Images can have up to 100 million pixels and 256 MB, for a thumbnail 64 MB.
+- Programs: a digital signature is mentioned, but not verified. Up to 10,000 imported and 10,000 exported
+  functions are listed.
 - Of a binary file, the first megabyte is shown.
 - `.ts` is also a video format. Video files get a short notice instead of a preview.
 

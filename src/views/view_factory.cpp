@@ -25,6 +25,7 @@ std::size_t size_limit(DocumentKind kind) noexcept
     case DocumentKind::markdown: return 10 * mebibyte;
     case DocumentKind::svg: return 32 * mebibyte;
     case DocumentKind::image: return 256 * mebibyte;
+    case DocumentKind::program: return mebibyte;  // for the bytes; read_program() reads what it needs
     case DocumentKind::source:
     case DocumentKind::table: break;
     }
@@ -32,10 +33,17 @@ std::size_t size_limit(DocumentKind kind) noexcept
 }
 
 Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool truncated,
-                     std::shared_ptr<Graphics> graphics)
+                     std::shared_ptr<Graphics> graphics, const std::optional<ProgramFile>& program)
 {
     const auto message = [&graphics](const wchar_t* text) {
         return Preview{.view = make_message_view(text, graphics)};
+    };
+    // Shows the bytes as the other view, or at once if there is no view.
+    const auto with_bytes = [&](std::unique_ptr<DocumentView> view) {
+        const auto content = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
+        auto make_dump = [truncated, graphics, content] { return make_hex_view(*content, truncated, graphics); };
+        return view ? Preview{.view = std::move(view), .make_source = std::move(make_dump)}
+                    : Preview{.view = make_dump()};
     };
     if (bytes.empty()) {
         return message(L"This file is empty.");
@@ -44,11 +52,12 @@ Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool tr
         return message(L"This is a video file (MPEG transport stream), not TypeScript.");
     }
     if (type.kind == DocumentKind::image) {
-        auto image = truncated ? nullptr : make_image_view(bytes);
-        const auto content = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
-        auto make_dump = [truncated, graphics, content] { return make_hex_view(*content, truncated, graphics); };
-        return image ? Preview{.view = std::move(image), .make_source = std::move(make_dump)}
-                     : Preview{.view = make_dump()};
+        return with_bytes(truncated ? nullptr : make_image_view(bytes));
+    }
+    if (type.kind == DocumentKind::program) {
+        MemorySource source{bytes};
+        const auto found = program ? program : read_program(source);
+        return with_bytes(found ? make_program_view(*found, graphics) : nullptr);
     }
     auto text = decode_text(bytes);
     if (!text) {

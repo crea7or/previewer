@@ -77,6 +77,8 @@ add_library(previewer_core STATIC
     src/views/message_view.cpp
     src/views/picture_process.cpp
     src/views/picture_view.cpp
+    src/views/program_file.cpp
+    src/views/program_view.cpp
     src/views/table_document.cpp
     src/views/table_view.cpp
     src/views/text_view.cpp

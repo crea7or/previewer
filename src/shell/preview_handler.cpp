@@ -62,13 +62,20 @@ void PreviewHandler::show_document()
     // Read now: a call to Explorer lets it call us, and it could close the preview from within a later one.
     std::optional<StreamContent> content;
     static_cast<void>(guarded([&] { content = read_stream(*stream_.Get(), size_limit(type.kind)); }));
+    std::optional<ProgramFile> program;
+    if (type.kind == DocumentKind::program) {
+        static_cast<void>(guarded([&] {
+            StreamSource source{*stream_.Get()};
+            program = read_program(source);
+        }));
+    }
 
     const auto graphics = Graphics::shared();
-    auto load = [type, graphics, content = std::move(content)]() mutable {
+    auto load = [type, graphics, content = std::move(content), program = std::move(program)]() mutable {
         Preview preview;
         const HRESULT result = guarded([&] {
             if (content) {
-                preview = make_preview(type, std::move(content->bytes), content->truncated, graphics);
+                preview = make_preview(type, std::move(content->bytes), content->truncated, graphics, program);
             }
         });
         if (FAILED(result) || !preview.view) {

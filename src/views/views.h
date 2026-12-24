@@ -4,6 +4,7 @@
 #include "core/document_view.h"
 #include "core/file_type.h"
 #include "core/graphics.h"
+#include "views/program_file.h"
 
 #include <cstddef>
 #include <memory>
@@ -14,13 +15,17 @@
 
 namespace previewer {
 
+struct MarkdownDocument;
+
 // Largest input read for a format, in bytes.
 [[nodiscard]] std::size_t size_limit(DocumentKind kind) noexcept;
 
 // `truncated` says the file was longer than size_limit(). There is always a view:
-// content that cannot be shown gives one with an explanation.
+// content that cannot be shown gives one with an explanation. Of a program `bytes` may be only the
+// beginning, if `program` has what was read from the whole file.
 [[nodiscard]] Preview make_preview(const FileType& type, std::vector<std::byte> bytes, bool truncated,
-                                   std::shared_ptr<Graphics> graphics);
+                                   std::shared_ptr<Graphics> graphics,
+                                   const std::optional<ProgramFile>& program = std::nullopt);
 
 [[nodiscard]] std::unique_ptr<DocumentView> make_message_view(std::wstring message,
                                                               std::shared_ptr<Graphics> graphics);
@@ -35,6 +40,12 @@ namespace previewer {
                                                           std::shared_ptr<Graphics> graphics);
 
 [[nodiscard]] std::unique_ptr<DocumentView> make_markdown_view(std::wstring text, std::shared_ptr<Graphics> graphics);
+
+[[nodiscard]] std::unique_ptr<DocumentView> make_document_view(MarkdownDocument document,
+                                                               std::shared_ptr<Graphics> graphics);
+
+[[nodiscard]] std::unique_ptr<DocumentView> make_program_view(const ProgramFile& program,
+                                                              std::shared_ptr<Graphics> graphics);
 
 // Looks for the separator of the cells itself if none is given. Returns null if there are no cells.
 [[nodiscard]] std::unique_ptr<DocumentView> make_table_view(std::wstring_view text, std::optional<wchar_t> separator,

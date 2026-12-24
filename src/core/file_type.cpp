@@ -92,6 +92,8 @@ constexpr auto file_types = std::to_array<FileType>({
     {L".qoi", image, Language::plain},
     {L".csv", table, Language::plain},
     {L".tsv", table, Language::plain},
+    {L".exe", program, Language::plain},
+    {L".dll", program, Language::plain},
 });
 
 // Known by its whole name; its extension belongs to plain text.

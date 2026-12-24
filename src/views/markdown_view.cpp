@@ -715,7 +715,12 @@ private:
 
 std::unique_ptr<DocumentView> make_markdown_view(std::wstring text, std::shared_ptr<Graphics> graphics)
 {
-    return std::make_unique<MarkdownView>(parse_markdown(text), std::move(graphics));
+    return make_document_view(parse_markdown(text), std::move(graphics));
+}
+
+std::unique_ptr<DocumentView> make_document_view(MarkdownDocument document, std::shared_ptr<Graphics> graphics)
+{
+    return std::make_unique<MarkdownView>(std::move(document), std::move(graphics));
 }
 
 }  // namespace previewer
