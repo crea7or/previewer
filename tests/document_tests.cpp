@@ -189,6 +189,18 @@ void test_matches_in_tables()
     }
 }
 
+// However deep the quotes and lists are, their text is on the page.
+void test_narrow_markdown()
+{
+    const auto view = preview_of(L"a.md", "> > > > > > > > > > deep\n\n- a\n  - b\n    - c\n      - d\n        - e\n").view;
+    for (const float width : {90.0F, 180.0F, 600.0F}) {
+        view->layout(width, 400.0F, 0.0);
+        for (std::size_t i = 0; i < view->text().size(); ++i) {
+            CHECK(view->locate(i).x < static_cast<double>(width));
+        }
+    }
+}
+
 // Without anything to show, the source is better than an empty page.
 void test_blank_markdown()
 {
@@ -362,6 +374,7 @@ void run_document_tests()
     test_large_markdown();
     test_markdown_autolinks();
     test_blank_markdown();
+    test_narrow_markdown();
     test_matches_in_tables();
     test_tables();
     test_json_format();

@@ -28,6 +28,7 @@ constexpr float code_padding = 10.0F;
 constexpr float cell_padding_x = 10.0F;
 constexpr float cell_padding_y = 5.0F;
 constexpr float min_text_width = 40.0F;
+constexpr float least_indent = 26.0F;  // however narrow the page is: room for a list marker
 constexpr float marker_gap = 8.0F;
 constexpr std::uint32_t measured_table_rows = 50;  // rows that decide the column widths
 
@@ -376,7 +377,7 @@ private:
     [[nodiscard]] DocumentRect picture_place(std::size_t index) const noexcept
     {
         const Block& block = document_.blocks[index];
-        return {static_cast<double>(page_margin + block.indent), top_of(index),
+        return {static_cast<double>(page_margin + indent_of(block)), top_of(index),
                 std::min(images_[block.image].size.width, text_width(block)), heights_[index]};
     }
 
@@ -495,8 +496,15 @@ private:
 
     [[nodiscard]] float text_width(const Block& block) const noexcept
     {
-        return std::max(min_text_width, width_ - 2.0F * page_margin - block.indent);
+        return std::max(min_text_width, width_ - 2.0F * page_margin - indent_of(block));
     }
+
+    // Deep quotes and lists must not push their text out of a narrow page.
+    [[nodiscard]] float widest_indent() const noexcept
+    {
+        return std::max(least_indent, width_ - 2.0F * page_margin - min_text_width);
+    }
+    [[nodiscard]] float indent_of(const Block& block) const noexcept { return std::min(block.indent, widest_indent()); }
 
     [[nodiscard]] float text_height(const Block& block, std::size_t cell, float width) const
     {
@@ -608,7 +616,7 @@ private:
     {
         const Block& block = document_.blocks[index];
         VisibleBlock visible;
-        const float left = page_margin + block.indent;
+        const float left = page_margin + indent_of(block);
         switch (block.kind) {
         case BlockKind::rule: break;
         case BlockKind::image:
@@ -700,7 +708,7 @@ private:
         for (const QuoteBar& bar : block.quotes) {
             const auto same_quote = [&bar](const QuoteBar& other) { return other.id == bar.id; };
             const bool joined = index > 0 && std::ranges::any_of(document_.blocks[index - 1].quotes, same_quote);
-            const float left = page_margin + bar.x;
+            const float left = page_margin + std::min(bar.x, widest_indent());
             target.FillRectangle(D2D1::RectF(left, joined ? top - block.space_before : top, left + 3.0F, bottom),
                                  (*brushes_)[bar.color]);
         }
@@ -710,7 +718,7 @@ private:
                      const Highlights& highlights) const
     {
         const Block& block = document_.blocks[index];
-        const float left = page_margin + block.indent;
+        const float left = page_margin + indent_of(block);
         const float right = left + text_width(block);
         const float bottom = top + heights_[index];
         const BrushSet& brushes = *brushes_;
