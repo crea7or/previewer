@@ -16,6 +16,11 @@ constexpr std::size_t max_result = std::size_t{48} << 20U;
     return ch == L' ' || ch == L'\t' || ch == L'\n';
 }
 
+[[nodiscard]] constexpr bool is_quote(wchar_t ch) noexcept
+{
+    return ch == L'"' || ch == L'\'';  // the second one only in JSON5
+}
+
 class JsonFormatter {
 public:
     explicit JsonFormatter(std::wstring_view source) noexcept : source_{source} {}
@@ -37,10 +42,11 @@ private:
     {
         const wchar_t ch = source_[position_];
         switch (ch) {
-        case L'"': copy_string(); return true;
+        case L'"':
+        case L'\'': return copy_string();
         case L'/': return false;  // a comment could end anywhere
         case L'{':
-        case L'[': open(ch); return true;
+        case L'[': return open(ch);
         case L'}':
         case L']': return close(ch);
         case L',':
@@ -79,27 +85,32 @@ private:
         }
     }
 
-    void copy_string()
+    // Returns false if the string does not end.
+    [[nodiscard]] bool copy_string()
     {
         const std::size_t start = position_++;
-        while (position_ < source_.size() && source_[position_] != L'"') {
+        while (position_ < source_.size() && source_[position_] != source_[start]) {
             position_ += source_[position_] == L'\\' ? 2U : 1U;
         }
-        position_ = std::min(position_ + 1, source_.size());
+        if (position_ >= source_.size()) {
+            return false;
+        }
+        ++position_;
         result_ += source_.substr(start, position_ - start);
+        return true;
     }
 
-    void open(wchar_t bracket)
+    [[nodiscard]] bool open(wchar_t bracket)
     {
         const std::size_t end = inline_end();
         if (end != 0) {
-            copy_inline(end);
-            return;
+            return copy_inline(end);
         }
         result_ += bracket;
         ++position_;
         open_.push_back(bracket == L'{' ? L'}' : L']');
         break_line();
+        return true;
     }
 
     [[nodiscard]] bool close(wchar_t bracket)
@@ -119,29 +130,31 @@ private:
     {
         const bool is_object = source_[position_] == L'{';
         const std::size_t limit = std::min(source_.size(), position_ + max_inline_list);
-        bool quoted = false;
+        wchar_t quote = L'\0';  // of the string at this place
         for (std::size_t i = position_ + 1; i < limit; ++i) {
             const wchar_t ch = source_[i];
-            if (quoted) {
+            if (quote != L'\0') {
                 i += ch == L'\\' ? 1U : 0U;
-                quoted = ch != L'"';
+                quote = ch == quote ? L'\0' : quote;
             } else if (ch == (is_object ? L'}' : L']')) {
                 return i + 1;
             } else if ((is_object && !is_space(ch)) || ch == L'[' || ch == L'{' || ch == L'}' || ch == L'/') {
                 return 0;
             } else {
-                quoted = ch == L'"';
+                quote = is_quote(ch) ? ch : L'\0';
             }
         }
         return 0;
     }
 
-    void copy_inline(std::size_t end)
+    [[nodiscard]] bool copy_inline(std::size_t end)
     {
         while (position_ < end) {
             const wchar_t ch = source_[position_];
-            if (ch == L'"') {
-                copy_string();
+            if (is_quote(ch)) {
+                if (!copy_string()) {
+                    return false;
+                }
                 continue;
             }
             if (!is_space(ch)) {
@@ -152,6 +165,7 @@ private:
             }
             ++position_;
         }
+        return true;
     }
 
     void break_line()

@@ -9,6 +9,7 @@
 #include "views/views.h"
 
 #include <chrono>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -211,6 +212,52 @@ void test_json_format()
     CHECK(!format_json(std::wstring(1'000'000, L'[')));  // would need terabytes
 }
 
+// Without the spaces between values.
+[[nodiscard]] std::wstring values_of(std::wstring_view json)
+{
+    std::wstring values;
+    wchar_t quote = L'\0';
+    for (std::size_t i = 0; i < json.size(); ++i) {
+        const wchar_t ch = json[i];
+        if (quote == L'\0' && (ch == L' ' || ch == L'\n')) {
+            continue;
+        }
+        values += ch;
+        if (quote != L'\0' && ch == L'\\' && i + 1 < json.size()) {
+            values += json[++i];
+        } else if (ch == quote) {
+            quote = L'\0';
+        } else if (quote == L'\0' && (ch == L'"' || ch == L'\'')) {
+            quote = ch;
+        }
+    }
+    return values;
+}
+
+// The formatted view may only add and remove spaces between values, never inside of strings.
+void test_json_strings()
+{
+    const std::wstring long_text(80, L'x');
+    CHECK(format_json(L"{key:'Hello,  world: {1}',list:['a b','c,d',\"it's\",'\\' ]'],x:'" + long_text + L"'}") ==
+          L"{\n  key: 'Hello,  world: {1}',\n  list: ['a b', 'c,d', \"it's\", '\\' ]'],\n  x: '" + long_text + L"'\n}");
+    CHECK(!format_json(L"['" + long_text + L"]"));     // the string does not end
+    CHECK(!format_json(L"[don't, " + long_text + L"]"));
+
+    const std::vector<std::wstring> pieces{L"'a b'", L"\"c,'d: e\"", L"'\\'x , y'", L"'\"'", L"'[ {'", L"\"\\\\\"",
+                                           L"1",       L",",           L":",            L" ",     L"[]",     L"{ }",
+                                           L"[1, 'x y']"};
+    std::mt19937 random{1};
+    for (int round = 0; round < 2000; ++round) {
+        std::wstring text = L"[";
+        while (text.size() < 100) {
+            text += pieces[random() % pieces.size()];
+        }
+        text += L']';
+        const auto formatted = format_json(text);
+        CHECK(formatted && values_of(*formatted) == values_of(text));
+    }
+}
+
 void test_hex_dump()
 {
     CHECK(make_hex_dump({}).empty());
@@ -231,6 +278,7 @@ void run_document_tests()
     test_markdown_autolinks();
     test_tables();
     test_json_format();
+    test_json_strings();
     test_hex_dump();
 }
 
