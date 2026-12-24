@@ -247,16 +247,30 @@ static PVG_FT_Error ft_stroke_border_grow(PVG_FT_StrokeBorder border,
 
     if (new_max > old_max) {
         PVG_FT_UInt cur_max = old_max;
+        PVG_FT_Vector* new_pts;
+        PVG_FT_Byte*   new_tags;
 
         while (cur_max < new_max) cur_max += (cur_max >> 1) + 16;
 
-        border->points = (PVG_FT_Vector*)realloc(border->points,
-                                                cur_max * sizeof(PVG_FT_Vector));
-        border->tags =
-            (PVG_FT_Byte*)realloc(border->tags, cur_max * sizeof(PVG_FT_Byte));
+        new_pts = (PVG_FT_Vector*)realloc(border->points,
+                                          cur_max * sizeof(PVG_FT_Vector));
+        if (!new_pts) {
+            error = -3;  // PVG_FT_THROW( Out_Of_Memory );
+            goto Exit;
+        }
 
-        if (!border->points || !border->tags) goto Exit;
+        /* realloc() has released the old block: store the new one before
+         * anything else can fail, or ft_stroke_border_done() frees it twice. */
+        border->points = new_pts;
 
+        new_tags = (PVG_FT_Byte*)realloc(border->tags,
+                                         cur_max * sizeof(PVG_FT_Byte));
+        if (!new_tags) {
+            error = -3;  // PVG_FT_THROW( Out_Of_Memory );
+            goto Exit;
+        }
+
+        border->tags = new_tags;
         border->max_points = cur_max;
     }
 
@@ -557,6 +571,11 @@ Fail:
 static void ft_stroke_border_export(PVG_FT_StrokeBorder border,
                                     PVG_FT_Outline*     outline)
 {
+    /* an empty border has never allocated points, and memcpy() with a
+     * NULL source is undefined even for a zero length */
+    if (border->num_points == 0)
+        return;
+
     /* copy point locations */
     memcpy(outline->points + outline->n_points, border->points,
            border->num_points * sizeof(PVG_FT_Vector));

@@ -11,6 +11,8 @@
 #include "views/svg_guard.h"
 #include "views/views.h"
 
+#include <lunasvg.h>
+
 #include <algorithm>
 #include <crtdbg.h>
 
@@ -413,6 +415,29 @@ void test_svg()
         deep += L"<g>";
     }
     CHECK(make_svg_view(deep) == nullptr);
+}
+
+// Small files that hung or crashed older versions of lunasvg and plutovg.
+void test_hostile_svg()
+{
+    const auto renders_quickly = [](const std::string& content) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto document = lunasvg::Document::loadFromData(
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' width='100' height='100'>" + content +
+            "</svg>");
+        lunasvg::Bitmap pixels{640, 480};
+        if (!document || pixels.isNull()) {
+            return false;
+        }
+        document->render(pixels, lunasvg::Matrix{4.0F, 0.0F, 0.0F, 4.0F, 0.0F, 0.0F});
+        return std::chrono::steady_clock::now() - start < std::chrono::seconds{5};
+    };
+    CHECK(renders_quickly("<style>rect:first-of-type{fill:red}</style><g/><circle r='5'/><rect width='9' height='9'/>"));
+    CHECK(renders_quickly("<style>rect:last-of-type{fill:red}</style><rect width='9' height='9'/><circle r='5'/><g/>"));
+    CHECK(renders_quickly("<mask id='m'><rect width='6000' height='6000' fill='white'/></mask>"
+                          "<rect width='6000' height='6000' mask='url(#m)'/>"));
+    CHECK(renders_quickly("<path d='M-1000000 50H1000000' stroke='red' stroke-dasharray='0.05'/>"));
+    CHECK(renders_quickly("<path d='M-1e38 -1e38L1e38 50 50 1e38z' fill='red' stroke='blue'/>"));
 }
 
 void test_svg_guard()
@@ -838,6 +863,7 @@ int main()
     test_data_languages();
     test_markdown();
     test_svg();
+    test_hostile_svg();
     test_svg_guard();
     test_registration();
     test_search();

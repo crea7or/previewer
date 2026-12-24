@@ -1,20 +1,26 @@
 #include "plutovg-private.h"
 #include "plutovg-utils.h"
 
+#include <limits.h>
+
+#ifndef PLUTOVG_DISABLE_IMAGE_WRITE
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "plutovg-stb-image-write.h"
+#endif
 
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #include "plutovg-stb-image.h"
 
-static plutovg_surface_t* plutovg_surface_create_uninitialized(int width, int height)
+static plutovg_surface_t* plutovg_surface_create_uninitialized(size_t width, size_t height)
 {
-    static const int kMaxSize = 1 << 15;
+    static const size_t kMaxSize = 1 << 15;
     if(width <= 0 || height <= 0 || width >= kMaxSize || height >= kMaxSize)
         return NULL;
     const size_t size = width * height * 4;
+    if(size > INT_MAX) // row offsets (y * stride) and the size are computed as int
+        return NULL;
     plutovg_surface_t* surface = malloc(size + sizeof(plutovg_surface_t));
     if(surface == NULL)
         return NULL;
@@ -37,6 +43,8 @@ plutovg_surface_t* plutovg_surface_create(int width, int height)
 plutovg_surface_t* plutovg_surface_create_for_data(unsigned char* data, int width, int height, int stride)
 {
     plutovg_surface_t* surface = malloc(sizeof(plutovg_surface_t));
+    if(surface == NULL)
+        return NULL;
     plutovg_init_reference(surface);
     surface->width = width;
     surface->height = height;
@@ -195,6 +203,7 @@ void plutovg_surface_clear(plutovg_surface_t* surface, const plutovg_color_t* co
     }
 }
 
+#ifndef PLUTOVG_DISABLE_IMAGE_WRITE
 static void plutovg_surface_write_begin(const plutovg_surface_t* surface)
 {
     plutovg_convert_argb_to_rgba(surface->data, surface->data, surface->width, surface->height, surface->stride);
@@ -236,6 +245,7 @@ bool plutovg_surface_write_to_jpg_stream(const plutovg_surface_t* surface, pluto
     plutovg_surface_write_end(surface);
     return success;
 }
+#endif /* !PLUTOVG_DISABLE_IMAGE_WRITE */
 
 void plutovg_convert_argb_to_rgba(unsigned char* dst, const unsigned char* src, int width, int height, int stride)
 {
@@ -255,9 +265,9 @@ void plutovg_convert_argb_to_rgba(unsigned char* dst, const unsigned char* src, 
                 uint32_t g = (pixel >> 8) & 0xFF;
                 uint32_t b = (pixel >> 0) & 0xFF;
                 if(a != 255) {
-                    r = (r * 255) / a;
-                    g = (g * 255) / a;
-                    b = (b * 255) / a;
+                    r = (r * 255 + a / 2) / a;
+                    g = (g * 255 + a / 2) / a;
+                    b = (b * 255 + a / 2) / a;
                 }
 
                 *dst_row++ = r;
@@ -283,9 +293,9 @@ void plutovg_convert_rgba_to_argb(unsigned char* dst, const unsigned char* src, 
                 uint32_t g = src_row[4 * x + 1];
                 uint32_t b = src_row[4 * x + 2];
                 if(a != 255) {
-                    r = (r * a) / 255;
-                    g = (g * a) / 255;
-                    b = (b * a) / 255;
+                    r = (r * a + 127) / 255;
+                    g = (g * a + 127) / 255;
+                    b = (b * a + 127) / 255;
                 }
 
                 dst_row[x] = (a << 24) | (r << 16) | (g << 8) | b;

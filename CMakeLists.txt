@@ -30,7 +30,11 @@ target_include_directories(lunasvg SYSTEM
 target_compile_definitions(lunasvg
     PUBLIC LUNASVG_BUILD_STATIC
     PRIVATE LUNASVG_BUILD PLUTOVG_BUILD PLUTOVG_BUILD_STATIC _CRT_SECURE_NO_WARNINGS
-            LUNASVG_DISABLE_LOAD_SYSTEM_FONTS)
+            LUNASVG_DISABLE_LOAD_SYSTEM_FONTS
+            # Untrusted SVGs must not open files or UNC paths.
+            LUNASVG_DISABLE_EXTERNAL_RESOURCES
+            # Embedded images: only the usual formats, and the size limit Markdown images have.
+            STBI_ONLY_PNG STBI_ONLY_JPEG STBI_ONLY_GIF STBI_MAX_DIMENSIONS=8192)
 target_compile_options(lunasvg PRIVATE /W0 $<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
 
 # --- shared options for our code -------------------------------------------
@@ -88,7 +92,7 @@ add_dependencies(preview_host previewer)
 
 include(CTest)
 add_executable(previewer_tests tests/tests.cpp src/shell/registration.cpp)
-target_link_libraries(previewer_tests PRIVATE previewer_core md4c advapi32 shell32 ole32)
+target_link_libraries(previewer_tests PRIVATE previewer_core md4c lunasvg advapi32 shell32 ole32)
 add_test(NAME previewer_tests COMMAND previewer_tests)
 
 install(TARGETS previewer RUNTIME DESTINATION .)
