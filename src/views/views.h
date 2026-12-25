@@ -7,6 +7,7 @@
 #include "highlight/language.h"
 #include "views/program_file.h"
 
+#include <chrono>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -33,8 +34,10 @@ struct MarkdownDocument;
 // Returns null if the document would be too large or has nothing to show.
 [[nodiscard]] std::unique_ptr<DocumentView> make_markdown_view(std::wstring text, std::shared_ptr<Graphics> graphics);
 
-[[nodiscard]] std::unique_ptr<DocumentView> make_document_view(MarkdownDocument document,
-                                                               std::shared_ptr<Graphics> graphics);
+// A zero wait leaves all embedded images for poll() after the first layout.
+[[nodiscard]] std::unique_ptr<DocumentView> make_document_view(
+    MarkdownDocument document, std::shared_ptr<Graphics> graphics,
+    std::chrono::milliseconds image_wait = std::chrono::milliseconds{100});
 
 [[nodiscard]] std::unique_ptr<DocumentView> make_program_view(const ProgramFile& program,
                                                               std::shared_ptr<Graphics> graphics);

@@ -13,9 +13,11 @@
 #include <shlwapi.h>
 
 #include <chrono>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -118,6 +120,7 @@ void test_slow_repaints()
     const BrushSet brushes{*target.Get(), theme};
 
     Clock::duration waited{};  // by the last call of prepare()
+    Clock::time_point painted{};  // before the test copies pixels for comparison
     const auto paint = [&](DocumentView& view, const Viewport& viewport) {
         const auto start = Clock::now();
         view.prepare(viewport);
@@ -127,6 +130,7 @@ void test_slow_repaints()
         target->Clear(D2D1::ColorF(D2D1::ColorF::White));
         view.paint(*target.Get(), viewport, Highlights{});
         CHECK(SUCCEEDED(target->EndDraw()));
+        painted = Clock::now();
         std::vector<BYTE> pixels(800 * 600 * 4);
         CHECK(SUCCEEDED(bitmap->CopyPixels(nullptr, 800 * 4, static_cast<UINT>(pixels.size()), pixels.data())));
         return pixels;
@@ -142,9 +146,8 @@ void test_slow_repaints()
         CHECK(!view.is_busy());
         return pixels;
     };
-    const auto open = [&](int lines) {
-        const std::string svg = slow_svg(lines);
-        auto view = make_svg_view(std::wstring(svg.begin(), svg.end()));
+    const auto open = [&](std::wstring_view svg) {
+        auto view = make_svg_view(svg);
         REQUIRE(view != nullptr);
         view->attach_device(*target.Get(), brushes, theme);
         return view;
@@ -154,19 +157,29 @@ void test_slow_repaints()
     const Viewport narrow{0.0, 0.0, 300.0F, 500.0F, 1.0F};
     const Viewport zoomed{50.0, 70.0, 400.0F, 300.0F, 2.0F};
     for (const int lines : {20, 2'000}) {
+        // Time the real view from opening existing input through the first EndDraw.
+        const std::string source = slow_svg(lines);
+        const std::wstring svg(source.begin(), source.end());
         const auto start = Clock::now();
-        const auto view = open(lines);
+        const auto view = open(svg);
         view->layout(800.0F, 600.0F, 0.0);
         static_cast<void>(paint(*view, large));
-        CHECK(Clock::now() - start < milliseconds{180});  // 100 of them waiting for the worker
-        static_cast<void>(finish(*view, large));
+        const auto elapsed = painted - start;
+        constexpr milliseconds first_paint_limit{180};  // 100 of them waiting for the worker
+        if (elapsed >= first_paint_limit) {
+            std::fprintf(stderr, "SVG with %d lines took %.1f ms to first paint (%.1f ms in prepare)\n", lines,
+                         std::chrono::duration<double, std::milli>(elapsed).count(),
+                         std::chrono::duration<double, std::milli>(waited).count());
+        }
+        CHECK(elapsed < first_paint_limit);
+        CHECK(finish(*view, large) != blank);
 
         view->layout(300.0F, 500.0F, 0.0);
         for (const Viewport& viewport : {narrow, zoomed, narrow}) {
             const auto pixels = paint(*view, viewport);
             CHECK(waited < milliseconds{60});  // 15 of them for the worker
             CHECK(pixels != blank);
-            const auto fresh = open(lines);
+            const auto fresh = open(svg);
             fresh->layout(300.0F, 500.0F, 0.0);
             CHECK(finish(*view, viewport) == finish(*fresh, viewport));
             fresh->detach_device();

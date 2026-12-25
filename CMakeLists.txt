@@ -199,6 +199,8 @@ target_link_libraries(previewer_tests PRIVATE previewer_core md4c advapi32 shell
 foreach(area IN LISTS test_areas)
     add_test(NAME ${area} COMMAND previewer_tests ${area})
 endforeach()
+# The picture tests time the first paint and repaints with a real worker process.
+set_tests_properties(picture PROPERTIES RUN_SERIAL TRUE)
 
 install(TARGETS previewer previewer_svg RUNTIME DESTINATION .)
 install(TARGETS preview_host RUNTIME DESTINATION .)

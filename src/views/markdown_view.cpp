@@ -33,9 +33,6 @@ constexpr float least_indent = 26.0F;  // however narrow the page is: room for a
 constexpr float marker_gap = 8.0F;
 constexpr std::uint32_t measured_table_rows = 50;  // rows that decide the column widths
 
-// Most pictures are ready within this time, so that the text does not move when they appear.
-constexpr std::chrono::milliseconds patience{100};
-
 [[nodiscard]] constexpr DWRITE_TEXT_ALIGNMENT to_dwrite(Alignment alignment) noexcept
 {
     switch (alignment) {
@@ -48,9 +45,9 @@ constexpr std::chrono::milliseconds patience{100};
 
 class MarkdownView final : public DocumentView {
 public:
-    MarkdownView(MarkdownDocument document, std::shared_ptr<Graphics> graphics)
+    MarkdownView(MarkdownDocument document, std::shared_ptr<Graphics> graphics, std::chrono::milliseconds image_wait)
         : document_{std::move(document)}, graphics_{std::move(graphics)}, images_{document_.images},
-          bitmaps_(document_.images.size()), diagrams_(document_.diagrams.size())
+          bitmaps_(document_.images.size()), diagrams_(document_.diagrams.size()), patience_{image_wait}
     {
         const std::wstring body = L"Segoe UI";
         body_format_ = graphics_->make_format(body, body_size, DWRITE_FONT_WEIGHT_NORMAL, 1.15F);
@@ -942,7 +939,7 @@ private:
     float diagram_right_ = 0.0F;  // of the widest one so far, with the margin
     std::vector<std::size_t> image_blocks_;  // of each image
     std::vector<Change> changes_;            // since the last settle()
-    std::chrono::milliseconds patience_ = patience;
+    std::chrono::milliseconds patience_;  // shared by all images during layout
 
     ComPtr<ID2D1RenderTarget> target_;
     std::optional<BrushSet> brushes_;
@@ -973,9 +970,10 @@ std::unique_ptr<DocumentView> make_markdown_view(std::wstring text, std::shared_
     }
 }
 
-std::unique_ptr<DocumentView> make_document_view(MarkdownDocument document, std::shared_ptr<Graphics> graphics)
+std::unique_ptr<DocumentView> make_document_view(MarkdownDocument document, std::shared_ptr<Graphics> graphics,
+                                                 std::chrono::milliseconds image_wait)
 {
-    return std::make_unique<MarkdownView>(std::move(document), std::move(graphics));
+    return std::make_unique<MarkdownView>(std::move(document), std::move(graphics), image_wait);
 }
 
 }  // namespace previewer

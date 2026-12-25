@@ -8,6 +8,7 @@
 #include "formats/format.h"
 #include "formats/open_content.h"
 #include "shell/preview_handler.h"
+#include "views/markdown_document.h"
 #include "views/views.h"
 
 #include <array>
@@ -708,25 +709,33 @@ void test_embedded_images()
         CHECK(opened->position_at(500.0, middle) == caption + 3);
     }
 
-    // More than the view waits for: the text keeps its place when pictures above it appear.
+    // Defer every image, even when the worker finishes before the first layout.
+    constexpr int image_count = 40;
     std::string many;
-    for (int i = 0; i < 40; ++i) {
+    for (int i = 0; i < image_count; ++i) {
         many += image;
     }
-    auto view = preview_of(L"a.md", many + "end\n").view;
+    many += "end\n";
+    auto view = make_document_view(parse_markdown(std::wstring(many.begin(), many.end())), Graphics::shared(),
+                                   std::chrono::milliseconds{0});
     view->layout(600.0F, 400.0F, 0.0);
     double y = end_of(*view);
     CHECK(view->is_busy());
+    int resized = 0;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds{20};
     while (view->is_busy() && std::chrono::steady_clock::now() < stop) {
         if (view->poll() == DocumentView::Progress::resized) {
+            ++resized;
+            const double before = y;
             y = view->settle(y);
+            CHECK(y < before);  // the five-pixel picture replaced its taller caption
             CHECK(std::abs(y - end_of(*view)) < 0.01);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds{2});
     }
     CHECK(!view->is_busy());
-    CHECK(std::abs(end_of(*view) - end_of(*open(many + "end\n"))) < 0.01);
+    CHECK(resized == image_count);
+    CHECK(std::abs(end_of(*view) - end_of(*open(many))) < 0.01);
 }
 
 // Only what is in view may be laid out at once, wherever that is in a long document.
