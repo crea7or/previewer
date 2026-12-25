@@ -1,0 +1,34 @@
+@startuml
+!pragma teoz true
+title Baking bread
+participant Baker order 10 [
+=Baker
+----
+starts at 4 o'clock
+]
+participant Helper order 20
+participant Oven order 30
+participant Shop order 40
+
+note across: Every morning
+{start} Baker -> Oven : heat to 230 degrees
+& Helper x-- Shop : closed
+activate Oven
+{in} Baker -> Oven : put the bread in
+Oven ->o] : steam
+note right Oven
+**Do not open**
+for ten minutes
+end note
+Oven--
+{out} Oven --> Baker : ready
+{start} <-> {in} : 40 minutes
+{in} <-> {out} : 50 minutes
+{start} <-> {out} : done before 6 o'clock
+alt weekday
+Baker -> Shop : 80 loaves
+& [o-> Baker : orders
+else Sunday
+Baker -> Shop : nothing
+end
+@enduml

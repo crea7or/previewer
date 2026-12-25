@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <numeric>
 #include <optional>
 #include <unordered_map>
 #include <utility>
@@ -68,7 +69,14 @@ public:
             }
         }
         if (!groups_.empty()) {
-            throw DiagramError{L"A group has no end."};
+            if (is_mermaid()) {
+                throw DiagramError{L"A group has no end."};
+            }
+            // Often forgotten, and everything can be drawn.
+            common_.texts.remarks.push_back(L"Line " + std::to_wstring(groups_.back().line) + L": this group has no end.");
+            for (; !groups_.empty(); groups_.pop_back()) {
+                add(SequenceEvent{.kind = Kind::end_group});
+            }
         }
         if (box_open_) {
             end_box();
@@ -80,6 +88,14 @@ public:
             throw DiagramError{L"No message ends \x201C" + diagram_.participants[static_cast<std::size_t>(ending_.front())].name.substr(0, 40) +
                                L"\x201D, which is destroyed."};
         }
+        for (SequenceEvent& event : diagram_.events) {
+            if (event.kind == Kind::note && event.from < 0) {  // across all of them
+                event.from = 0;
+                event.to = static_cast<int>(diagram_.participants.size()) - 1;
+            }
+        }
+        add_durations();
+        sort_participants();
         diagram_.texts = std::move(common_.texts);
         diagram_.repeats_participants = common_.repeats_participants;
         return std::move(diagram_);
@@ -91,7 +107,27 @@ private:
 
     void read(const Line& line)
     {
-        const std::wstring_view text = line.text;
+        std::wstring_view text = line.text;
+        const std::size_t before = diagram_.events.size();
+        const bool is_parallel = !is_mermaid() && text.starts_with(L'&');
+        if (is_parallel) {
+            text = trimmed(text.substr(1));
+        }
+        if (!is_mermaid() && text.starts_with(L'{')) {
+            const auto anchor = take_anchor(text, line);
+            if (read_duration(anchor, text, line)) {
+                return;
+            }
+            anchors_.insert_or_assign(anchor, before);
+        }
+        read_statement(text, line);
+        if (is_parallel && diagram_.events.size() > before) {
+            diagram_.events[before].is_parallel = diagram_.events[before].kind == Kind::message;
+        }
+    }
+
+    void read_statement(std::wstring_view text, const Line& line)
+    {
         Cursor cursor{text};
         const bool is_done = read_participant(cursor, line) || read_group(cursor, line) || read_lifeline(cursor, line) ||
                              read_note(cursor, line) || read_box(cursor) || read_separator(cursor) || read_number(cursor, line);
@@ -105,7 +141,99 @@ private:
         }
     }
 
+    // --- times -------------------------------------------------------------
+
+    // {name} before a message or on both sides of "<->"
+    [[nodiscard]] static std::wstring take_anchor(std::wstring_view& text, const Line& line)
+    {
+        const auto end = text.find(L'}');
+        if (!text.starts_with(L'{') || end == std::wstring_view::npos || end < 2) {
+            fail_at(line);
+        }
+        std::wstring name{trimmed(text.substr(1, end - 1))};
+        text = trimmed(text.substr(end + 1));
+        return name;
+    }
+
+    [[nodiscard]] bool read_duration(const std::wstring& first, std::wstring_view text, const Line& line)
+    {
+        if (!text.starts_with(L"<->")) {
+            return false;
+        }
+        text = trimmed(text.substr(3));
+        std::wstring last = take_anchor(text, line);
+        if (!text.empty() && !text.starts_with(L':')) {
+            fail_at(line);
+        }
+        if (durations_.size() >= DiagramLimits::participants) {
+            fail_too_large();
+        }
+        durations_.push_back({first, std::move(last), label(text.empty() ? text : text.substr(1)), line});
+        return true;
+    }
+
+    // At the end, as the anchors can follow.
+    void add_durations()
+    {
+        for (NamedDuration& duration : durations_) {
+            const auto first = anchors_.find(duration.first);
+            const auto last = anchors_.find(duration.last);
+            if (first == anchors_.end() || last == anchors_.end() ||
+                std::max(first->second, last->second) >= diagram_.events.size()) {
+                fail_at(duration.line);
+            }
+            const auto [low, high] = std::minmax(first->second, last->second);
+            diagram_.durations.push_back({low, high, std::move(duration.text)});
+        }
+    }
+
     // --- participants ------------------------------------------------------
+
+    // By the numbers after "order", and without those that "hide unlinked" is about.
+    void sort_participants()
+    {
+        const bool is_sorted = std::ranges::all_of(orders_, [](int order) { return order == 0; });
+        if (is_sorted && !hides_unlinked_) {
+            return;
+        }
+        std::vector<bool> is_shown(diagram_.participants.size(), !hides_unlinked_);
+        for (const SequenceEvent& event : diagram_.events) {
+            for (const int index : {event.from, event.to}) {
+                if (event.kind == Kind::message && index >= 0) {
+                    is_shown[static_cast<std::size_t>(index)] = true;
+                }
+            }
+        }
+        if (std::ranges::find(is_shown, true) == is_shown.end()) {
+            return;
+        }
+        std::vector<std::size_t> sorted(diagram_.participants.size());
+        std::iota(sorted.begin(), sorted.end(), std::size_t{0});
+        std::ranges::stable_sort(sorted, {}, [this](std::size_t index) { return orders_[index]; });
+        std::vector<int> places(sorted.size());  // hidden ones have that of the next one
+        std::vector<Participant> participants;
+        for (const std::size_t index : sorted) {
+            places[index] = static_cast<int>(participants.size());
+            if (is_shown[index]) {
+                participants.push_back(std::move(diagram_.participants[index]));
+            }
+        }
+        const int last = static_cast<int>(participants.size()) - 1;
+        diagram_.participants = std::move(participants);
+        const auto place_of = [&](int index) { return index < 0 ? index : std::min(places[static_cast<std::size_t>(index)], last); };
+        for (SequenceEvent& event : diagram_.events) {
+            const bool is_across = event.kind == Kind::note || event.kind == Kind::reference;
+            const auto [from, to] = std::pair{place_of(event.from), place_of(event.to)};
+            event.from = is_across ? std::min(from, to) : from;
+            event.to = is_across ? std::max(from, to) : to;
+        }
+        for (ParticipantBox& box : diagram_.boxes) {
+            const auto first = places.begin() + box.first;
+            const auto [low, high] = std::ranges::minmax(std::ranges::subrange(first, places.begin() + box.last + 1));
+            box.first = std::min(low, last);
+            box.last = std::min(high, last);
+        }
+    }
 
     [[nodiscard]] int participant(std::wstring_view name, const Line& line)
     {
@@ -119,6 +247,7 @@ private:
                 fail_too_large();
             }
             diagram_.participants.push_back(Participant{.name = key, .label = label(key)});
+            orders_.push_back(0);
         }
         return found->second;
     }
@@ -137,7 +266,7 @@ private:
     [[nodiscard]] bool is_message(const Cursor& cursor) const noexcept
     {
         const wchar_t next = cursor.peek();
-        return next == L'-' || next == L'<' || (is_mermaid() && next == L':');
+        return next == L'-' || next == L'<' || (is_mermaid() && next == L':') || (!is_mermaid() && (next == L'o' || next == L'x') && (cursor.peek(1) == L'-' || cursor.peek(1) == L'<'));
     }
 
     [[nodiscard]] bool read_participant(Cursor& cursor, const Line& line)
@@ -211,16 +340,46 @@ private:
             }
             cursor.skip_space();
         }
-        if (cursor.peek() == L'#') {
-            cursor.advance(std::min(cursor.rest().find(L' '), cursor.rest().size()));
+        std::optional<int> order;
+        for (;;) {
+            cursor.skip_space();
+            if (cursor.peek() == L'#') {
+                cursor.advance(std::min(cursor.rest().find(L' '), cursor.rest().size()));
+            } else if (cursor.take_word(L"order")) {
+                order = take_number(cursor);
+                if (!order) {
+                    fail_at(line);
+                }
+            } else {
+                break;
+            }
         }
-        cursor.skip_space();
+        const bool has_lines = cursor.take(L"[");  // up to a line with the other bracket
         if (!cursor.done()) {
             fail_at(line);
         }
+        const std::wstring text = has_lines ? label(heading_lines(lines_.take_block(line, std::array<std::wstring_view, 1>{L"]"})))
+                                            : label(shown);
         const int index = participant(name, line);
-        diagram_.participants[static_cast<std::size_t>(index)].label = stereotype + label(shown);
+        diagram_.participants[static_cast<std::size_t>(index)].label = stereotype + text;
+        orders_[static_cast<std::size_t>(index)] = order.value_or(0);
         return index;
+    }
+
+    // Without the marks of headings ("=Name") and lines ("----").
+    [[nodiscard]] static std::wstring heading_lines(std::wstring_view text)
+    {
+        std::wstring result;
+        while (!text.empty()) {
+            const auto end = std::min(text.find(L'\n'), text.size());
+            auto line = trimmed(text.substr(0, end));
+            text.remove_prefix(std::min(end + 1, text.size()));
+            line.remove_prefix(std::min(line.find_first_not_of(L'='), line.size()));
+            if (line.find_first_not_of(L"-._") != std::wstring_view::npos) {
+                result += (result.empty() ? L"" : L"\n") + std::wstring{trimmed(line)};
+            }
+        }
+        return result;
     }
 
     // --- groups and boxes --------------------------------------------------
@@ -240,7 +399,7 @@ private:
             if (groups_.size() >= DiagramLimits::depth) {
                 fail_too_large();
             }
-            groups_.push_back(word);
+            groups_.push_back(Group{line.number});
             std::wstring text = word == L"rect" ? std::wstring{} : label(cursor.rest());
             std::wstring keyword{word};
             if (word == L"group") {  // has its text as the name
@@ -282,6 +441,10 @@ private:
     [[nodiscard]] bool read_box(Cursor& cursor)
     {
         const std::size_t start = cursor.position();
+        if (cursor.rest() == L"box end" && !is_mermaid() && box_open_) {
+            end_box();
+            return true;
+        }
         if (!cursor.take_word(L"box") || is_message(cursor) || box_open_) {
             cursor.move_to(start);
             return false;
@@ -368,6 +531,22 @@ private:
             return true;
         }
         cursor.move_to(start);
+        if (equals_ignore_case(cursor.rest(), L"hide unlinked")) {
+            hides_unlinked_ = true;
+            return true;
+        }
+        // NAME++ and NAME-- on lines of their own
+        const auto name = take_participant_name(cursor);
+        if (!name.empty() && (cursor.rest() == L"++" || cursor.rest() == L"--")) {
+            const int index = participant(name, line);
+            if (cursor.peek() == L'+') {
+                activate(index);
+            } else {
+                end_activation(index, Kind::deactivate);
+            }
+            return true;
+        }
+        cursor.move_to(start);
         return false;
     }
 
@@ -385,13 +564,19 @@ private:
             return false;
         }
         event.side = cursor.take_word(L"left") ? Side::left : cursor.take_word(L"right") ? Side::right : Side::over;
-        if (event.side == Side::over && !cursor.take_word(L"over")) {
+        const bool is_across = !is_mermaid() && event.kind == Kind::note && event.side == Side::over && cursor.take_word(L"across");
+        if (event.side == Side::over && !is_across && !cursor.take_word(L"over")) {
             fail_at(line);
         }
         if (event.kind == Kind::reference && event.side != Side::over) {
             fail_at(line);
         }
-        read_note_place(cursor, event, line);
+        if (is_across) {
+            event.from = left_edge;  // until all participants are known
+            event.to = right_edge;
+        } else {
+            read_note_place(cursor, event, line);
+        }
         if (cursor.peek() == L'#' && !is_mermaid()) {
             cursor.advance(std::min(cursor.rest().find_first_of(L" :"), cursor.rest().size()));
             cursor.skip_space();
@@ -411,7 +596,9 @@ private:
 
     void read_note_place(Cursor& cursor, SequenceEvent& event, const Line& line)
     {
-        const bool has_name = event.side == Side::over || cursor.take_word(L"of");
+        const wchar_t next_sign = cursor.peek();  // "of" can be missing
+        const bool has_name = event.side == Side::over || cursor.take_word(L"of") ||
+                              (!is_mermaid() && !cursor.done() && next_sign != L':' && next_sign != L'#');
         if (!has_name) {  // beside the last message
             if (is_mermaid() || !last_message_) {
                 fail_at(line);
@@ -474,7 +661,15 @@ private:
         }
         const bool goes_on = cursor.take_word(L"resume");
         is_numbered_ = true;
-        const auto first = take_number(cursor);
+        number_prefix_.clear();
+        auto first = take_number(cursor);
+        while (first && cursor.take(L".")) {  // 1.1: only the last one is counted
+            if (number_prefix_.size() > 20) {
+                fail_at(line);
+            }
+            number_prefix_ += std::to_wstring(*first) + L".";
+            first = take_number(cursor);
+        }
         const auto second = take_number(cursor);
         if (!goes_on) {
             number_ = first.value_or(1);
@@ -558,6 +753,10 @@ private:
         };
         int from = end_of(true);
         Arrow arrow = read_arrow(cursor, line);
+        cursor.skip_space();
+        if (arrow.line == LineStyle::hidden && cursor.done()) {
+            return;  // only space
+        }
         int to = end_of(false);
         const bool is_back = arrow.start != ArrowHead::none && arrow.end == ArrowHead::none;
         if (is_back) {  // "A <- B"
@@ -612,7 +811,7 @@ private:
     [[nodiscard]] static Arrow read_arrow(Cursor& cursor, const Line& line)
     {
         Arrow arrow;
-        if ((cursor.peek() == L'x' || cursor.peek() == L'o') && cursor.peek(1) == L'<') {
+        if ((cursor.peek() == L'x' || cursor.peek() == L'o') && (cursor.peek(1) == L'<' || cursor.peek(1) == L'-')) {
             arrow.start = cursor.peek() == L'x' ? ArrowHead::cross : ArrowHead::none;
             cursor.advance();
         }
@@ -645,7 +844,7 @@ private:
             arrow.end = ArrowHead::filled;
         }
         const wchar_t mark = cursor.peek();
-        if ((mark == L'x' || mark == L'o') && (cursor.peek(1) == L' ' || cursor.peek(1) == L'"')) {
+        if ((mark == L'x' || mark == L'o') && (cursor.peek(1) == L' ' || cursor.peek(1) == L'"' || cursor.peek(1) == L']')) {
             arrow.end = mark == L'x' ? ArrowHead::cross : arrow.end;
             cursor.advance();
         }
@@ -665,7 +864,7 @@ private:
     void add_message(SequenceEvent event)
     {
         if (is_numbered_) {
-            event.text = std::to_wstring(number_) + (event.text.empty() ? L"" : L"  ") + event.text;
+            event.text = number_prefix_ + std::to_wstring(number_) + (event.text.empty() ? L"" : L"  ") + event.text;
             number_ += step_;
         }
         last_message_ = diagram_.events.size();
@@ -699,7 +898,21 @@ private:
     CommonParts common_;
     SequenceDiagram diagram_;
     std::unordered_map<std::wstring, int> indexes_;  // of participants
-    std::vector<std::wstring_view> groups_;          // that are open
+    std::vector<int> orders_;                        // of participants, 0 without a number
+    struct Group {
+        std::size_t line = 0;
+    };
+    std::vector<Group> groups_;  // that are open
+    struct NamedDuration {
+        std::wstring first;
+        std::wstring last;
+        std::wstring text;
+        Line line;
+    };
+    std::vector<NamedDuration> durations_;
+    std::unordered_map<std::wstring, std::size_t> anchors_;  // the next event
+    std::wstring number_prefix_;
+    bool hides_unlinked_ = false;
     std::vector<Activation> active_;
     std::vector<int> ending_;  // participants that are destroyed after their next message
     std::optional<std::size_t> last_message_;  // index of the event

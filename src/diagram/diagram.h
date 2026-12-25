@@ -62,6 +62,14 @@ struct SequenceEvent {
     ArrowHead start = ArrowHead::none;
     ArrowHead end = ArrowHead::filled;
     Side side = Side::over;
+    bool is_parallel = false;  // at the same height as the message before
+};
+
+// The time between two events, shown beside the diagram.
+struct SequenceDuration {
+    std::size_t first = 0;  // indexes of events
+    std::size_t last = 0;
+    std::wstring text;
 };
 
 // What can be around every kind of diagram.
@@ -76,6 +84,7 @@ struct SequenceDiagram {
     std::vector<Participant> participants;
     std::vector<ParticipantBox> boxes;
     std::vector<SequenceEvent> events;
+    std::vector<SequenceDuration> durations;
     bool repeats_participants = true;  // at the bottom
 };
 

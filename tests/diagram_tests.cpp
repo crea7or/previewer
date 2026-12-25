@@ -67,8 +67,9 @@ void test_sequences()
     CHECK(m.events[4].keyword == L"loop" && m.events[4].text == L"often");
     CHECK(m.events.back().from == 0 && m.events.back().to == 1);
 
-    CHECK(is_refused(plantuml, L"@startuml\nA -> B\nalt x\n@enduml"));  // no end
-    CHECK(is_refused(plantuml, L"@startuml\n!include secret.txt\nA -> B\n@enduml"));
+    CHECK(is_refused(mermaid, L"sequenceDiagram\nA->>B: x\nalt x\n"));  // no end
+    CHECK(is_refused(plantuml, L"@startuml\n!include secret.txt\n@enduml"));
+    CHECK(is_refused(plantuml, L"@startuml\n!define X\nA -> B\n@enduml"));
     CHECK(is_refused(plantuml, L"@startmindmap\n* x\n@endmindmap"));
     CHECK(is_refused(plantuml, L"@startuml\nA -> B\nend box\n@enduml"));
     CHECK(is_refused(mermaid, L"sequenceDiagram\nwhat is this\n"));
@@ -304,6 +305,54 @@ void test_statements()
     CHECK(sequence(plantuml, numbered + L"@enduml").events.size() == 2'900);
 }
 
+void test_sequence_details()
+{
+    using Kind = SequenceEvent::Kind;
+    // What is missing is said below the drawing.
+    CHECK(sequence(plantuml, L"@startuml\n!include style.puml\nA -> B\n@enduml").texts.remarks.size() == 1);
+    const auto open = sequence(plantuml, L"@startuml\nA -> B\nalt x\nopt y\nA -> B\nelse ...\n@enduml\n@enduml");
+    REQUIRE(open.texts.remarks.size() == 1);
+    CHECK(open.texts.remarks[0].find(L"Line 4") != std::wstring::npos);
+    CHECK(std::ranges::count(open.events, Kind::end_group, &SequenceEvent::kind) == 2);
+
+    const auto times = sequence(plantuml, L"@startuml\n!pragma teoz true\n{a} Cook -> Oven : heat\nOven -> Oven : wait\n{b} Oven -> Cook : bell\n"
+                                          L"{b} <-> {a} : 20 minutes\n@enduml");
+    REQUIRE(times.durations.size() == 1);
+    CHECK(times.durations[0].first == 0 && times.durations[0].last == 2 && times.durations[0].text == L"20 minutes");
+    CHECK(is_refused(plantuml, L"@startuml\n{a} A -> B\n{a} <-> {c} : x\n@enduml"));
+    CHECK(is_refused(plantuml, L"@startuml\nA -> B\n{a}\n@enduml"));
+    CHECK(is_refused(plantuml, L"@startuml\nA -> B\n{\n@enduml"));
+
+    // At the same height only if there is room
+    const std::vector<Diagram> rows{sequence(plantuml, L"@startuml\nA -> B : one\n& B -> C : two\n& C -> D : 1\\t2\n& A -> C : three\n@enduml")};
+    const auto drawing = lay_out_diagrams(rows, fake_size);
+    REQUIRE(drawing.has_value());
+    const auto top_of = [&](std::wstring_view text) { return std::ranges::find(drawing->labels, text, &DrawingLabel::text)->box.top; };
+    CHECK(top_of(L"one") == top_of(L"two") && top_of(L"one") == top_of(L"1    2") && top_of(L"three") > top_of(L"two") + 10.0F);
+
+    const auto across = sequence(plantuml, L"@startuml\nA -> B\nnote across: all\nnote right A\nbeside\nend note\nnote left: last\nB -> C\n@enduml");
+    CHECK(across.events[1].from == 0 && across.events[1].to == 2);
+    CHECK(across.events[2].from == 0 && across.events[2].side == SequenceEvent::Side::right && across.events[2].text == L"beside");
+
+    const auto declared = sequence(plantuml, L"@startuml\nparticipant Z order 30\nbox Shop\nparticipant Y order 20 [\n=Title\n----\nsmall\n]\n"
+                                             L"participant X order 10\nbox end\nZ -> X : go\nnote over Z, X : n\n@enduml");
+    REQUIRE(declared.participants.size() == 3 && declared.boxes.size() == 1);
+    CHECK(declared.participants[0].name == L"X" && declared.participants[2].name == L"Z");
+    CHECK(declared.participants[1].label == L"Title\nsmall");
+    CHECK(declared.events[0].from == 2 && declared.events[0].to == 0 && declared.events[1].from == 0 && declared.events[1].to == 2);
+    CHECK(declared.boxes[0].first == 0 && declared.boxes[0].last == 1);
+    const auto linked = sequence(plantuml, L"@startuml\nparticipant A\nparticipant B\nparticipant C\nhide unlinked\nC -> B\nactivate A\n@enduml");
+    CHECK(linked.participants.size() == 2 && linked.events[0].from == 1 && linked.events[0].to == 0);
+
+    const auto arrows = sequence(plantuml, L"@startuml\nA ->o] : out\nA <-o]++ : in\n[o-> A\nA x-- B : lost\nA--\nA ++\nA -[hidden]->\nautonumber 1.1 \"#.#\"\n"
+                                           L"A -> B : x\nA -> B : y\n@enduml");
+    REQUIRE(arrows.events.size() == 9);
+    CHECK(arrows.events[0].to == right_edge && arrows.events[1].from == right_edge && arrows.events[2].kind == Kind::activate);
+    CHECK(arrows.events[3].from == left_edge && arrows.events[4].end == ArrowHead::cross && arrows.events[4].from == 1);
+    CHECK(arrows.events[5].kind == Kind::deactivate && arrows.events[6].kind == Kind::activate);
+    CHECK(arrows.events[7].text == L"1.1  x" && arrows.events[8].text == L"1.2  y");
+}
+
 // Arrows from a node or a group to itself.
 void test_loops()
 {
@@ -374,6 +423,7 @@ void test_random_diagrams()
         L"\nactivate A\n", L"\ndeactivate A\n", L"\ndestroy B\n", L"\ncreate C\n", L"\nreturn\n", L"\nbox b\n", L"\nend box\n", L"\nautonumber 5\n",
         L"\ntitle t\n", L"\n== x ==\n", L"\n...\n", L"\nref over A : r\n", L"((c))", L"{{h}}", L"[/s/]", L"[(d)]", L"@{shape: diam}", L" & ", L":::k", L";",
         L" as ", L"<<choice>>", L"~T~", L"\nparticipant ", L"\ncomponent ", L"\nstate ", L"\nclass ", L" extends ", L"\xD83D", L"\\", L"#", L"%%",
+        L"\n& ", L"\n{a} ", L"\n{b} ", L"\n{a} <-> {b} : d\n", L"\nnote across : n\n", L"\nparticipant C order 5\n", L"\nhide unlinked\n", L"o]",
         L"\nhide ", L"\nremove ", L"\nhide methods\n", L"\nremove @unlinked\n", L"\nlegend\n", L"\nendlegend\n", L"\nheader h\n", L"\ncaption c\n", L"()",
         L"/'", L"'/", L"\n@enduml\n@startuml\n",
     });
@@ -383,6 +433,7 @@ void test_random_diagrams()
         L"A --> B\n", L"B --> C : t\n", L"C --> A\n", L"A --> A\n", L"D --> B\n", L"S --> D\n", L"C --> S : u\n", L"P --> S\n", L"A -> B : t\n",
         L"B -> A\n", L"A->>B: t\n", L"B->>B: t\n", L"subgraph S\n", L"subgraph P\n", L"state S {\n", L"state P {\n", L"package P {\n", L"end\n",
         L"}\n", L"loop x\n", L"alt y\n", L"else z\n", L"note over A : n\n", L"note right of A : n\n", L"activate A\n", L"deactivate A\n",
+        L"{a} A -> B : t\n", L"& B -> C : t\n", L"{b} C -> A : t\n", L"{a} <-> {b} : d\n", L"note across : n\n", L"participant E order 3\n",
         L"create E\n", L"destroy B\n", L"[*] --> A\n", L"B --> [*]\n", L"class A\n", L"A <|-- E\n",
     });
     std::mt19937 random{4711};
@@ -423,6 +474,7 @@ void run_diagram_tests()
     test_graphs();
     test_layers();
     test_statements();
+    test_sequence_details();
     test_loops();
     test_diagram_views();
     test_diagrams_in_markdown();

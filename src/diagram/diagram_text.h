@@ -92,6 +92,7 @@ private:
 // What all kinds of diagrams have.
 struct CommonParts {
     DiagramTexts texts;
+    bool has_include = false;
     Direction direction = Direction::down;
     bool repeats_participants = true;
 };

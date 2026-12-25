@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
+#include <numeric>
+#include <utility>
 
 namespace previewer::detail {
 namespace {
@@ -53,10 +56,12 @@ public:
         y_ += event_gap;
         for (std::size_t i = 0; i < diagram_.events.size(); ++i) {
             add_event(i);
+            event_lines_.push_back(last_line_);
         }
         y_ += event_gap;
         finish_lifelines();
         add_boxes(boxes_top);
+        add_durations();
 
         Drawing drawing;
         for (std::vector<DrawingShape>* const layer : {&boxes_, &frames_, &lifelines_, &bars_, &front_}) {
@@ -269,7 +274,7 @@ private:
     {
         const SequenceEvent& event = diagram_.events[index];
         switch (event.kind) {
-        case Kind::message: add_message(index); break;
+        case Kind::message: add_message_in_row(index); break;
         case Kind::note: add_side_note(index); break;
         case Kind::reference: add_reference(index); break;
         case Kind::activate: column(event.from).bars.push_back(std::max(last_line_, column(event.from).top + 4.0F)); break;
@@ -330,6 +335,36 @@ private:
         }
         const float outer = x + static_cast<float>(bars - 1) * bar_width / 2.0F;
         return on_right ? outer + bar_width / 2.0F : x - bar_width / 2.0F;
+    }
+
+    // The space between the lifelines that a message uses.
+    [[nodiscard]] static std::pair<int, int> span_of(const SequenceEvent& event) noexcept
+    {
+        constexpr int far_right = static_cast<int>(DiagramLimits::participants);
+        const auto place = [](int index) { return index == right_edge ? far_right : index; };
+        const int from = place(event.from);
+        const int to = place(event.to);
+        return {std::min(from, to), from == to ? to + 1 : std::max(from, to)};
+    }
+
+    // Parallel messages have the same height if there is room.
+    void add_message_in_row(std::size_t index)
+    {
+        const SequenceEvent& event = diagram_.events[index];
+        const auto [low, high] = span_of(event);
+        const bool has_room = std::ranges::all_of(row_, [&](const auto& used) { return high <= used.first || used.second <= low; });
+        const float bottom = y_;
+        if (event.is_parallel && !row_.empty() && has_room && row_end_ == bottom) {
+            const float text_height = event.from == event.to ? 0.0F : texts_[index].height + 4.0F;
+            y_ = std::max(row_top_, last_line_ - text_height);
+        } else {
+            row_.clear();
+            row_top_ = y_;
+        }
+        row_.push_back({low, high});
+        add_message(index);
+        y_ = row_.size() > 1 ? std::max(y_, bottom) : y_;
+        row_end_ = y_;
     }
 
     void add_message(std::size_t index)
@@ -396,6 +431,64 @@ private:
             y_ = created->top;
         }
         y_ += event_gap;
+    }
+
+    // Right of everything else, with thin lines from the events.
+    void add_durations()
+    {
+        if (diagram_.durations.empty()) {
+            return;
+        }
+        constexpr float lane_gap = 16.0F;
+        constexpr float widest = 220.0F;
+        float right = columns_.back().x + columns_.back().size.width / 2.0F;
+        for (const std::vector<DrawingShape>* const layer : {&boxes_, &frames_, &bars_, &front_}) {
+            for (const DrawingShape& shape : *layer) {
+                right = std::max(right, shape.box.right);
+                for (const DrawingPoint& point : shape.points) {
+                    right = std::max(right, point.x);
+                }
+            }
+        }
+        for (const DrawingLabel& label : labels_) {
+            right = std::max(right, label.box.right);
+        }
+        std::vector<std::size_t> waiting(diagram_.durations.size());
+        std::iota(waiting.begin(), waiting.end(), std::size_t{0});
+        std::ranges::stable_sort(waiting, {}, [this](std::size_t index) { return event_lines_[diagram_.durations[index].first]; });
+        const float start = right;
+        while (!waiting.empty()) {  // those of a lane do not touch each other
+            const float x = right + lane_gap;
+            float used = std::numeric_limits<float>::lowest();
+            std::vector<std::size_t> later;
+            for (const std::size_t index : waiting) {
+                const SequenceDuration& duration = diagram_.durations[index];
+                const float top = event_lines_[duration.first];
+                const float bottom = std::max(event_lines_[duration.last], top + 1.0F);
+                const DrawingSize text = duration.text.empty() ? DrawingSize{} : measure_(duration.text, LabelStyle::minor, widest);
+                const float middle = (top + bottom) / 2.0F;
+                const float text_top = middle - text.height / 2.0F;
+                if (std::min(top, text_top) < used + 4.0F) {
+                    later.push_back(index);
+                    continue;
+                }
+                used = std::max(bottom, text_top + text.height);
+                for (const float y : {top, bottom}) {
+                    lifelines_.push_back(line({{start, y}, {x + 4.0F, y}}, ThemeColor::border));
+                }
+                front_.push_back(line({{x, top}, {x, bottom}}, ThemeColor::muted));
+                if (bottom - top > 20.0F) {
+                    add_head(front_, ArrowHead::filled, {x, bottom}, {x, top}, ThemeColor::muted);
+                    add_head(front_, ArrowHead::filled, {x, top}, {x, bottom}, ThemeColor::muted);
+                }
+                if (!duration.text.empty()) {
+                    labels_.push_back({.text = duration.text, .box = {x + 8.0F, text_top, x + 8.0F + text.width, text_top + text.height},
+                                       .style = LabelStyle::minor, .color = ThemeColor::muted, .centered = false});
+                }
+                right = std::max(right, x + 8.0F + text.width);
+            }
+            waiting = std::move(later);
+        }
     }
 
     void end_bar(Column& column, float bottom)
@@ -558,6 +651,10 @@ private:
     float header_height_ = 0.0F;
     float y_ = 0.0F;
     float last_line_ = 0.0F;  // of the last message
+    std::vector<float> event_lines_;  // the same after each event
+    std::vector<std::pair<int, int>> row_;  // spaces that the last message and its parallel ones use
+    float row_top_ = 0.0F;
+    float row_end_ = 0.0F;
 
     std::vector<DrawingShape> boxes_;
     std::vector<DrawingShape> frames_;

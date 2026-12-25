@@ -140,6 +140,14 @@ constexpr auto plantuml_blocks = std::to_array<std::wstring_view>({L"header", L"
             return true;
         }
         const auto name = text.substr(0, text.find(L' '));
+        if (name == L"!include") {  // the rest can be drawn, but the reader has to know
+            if (!parts.has_include) {
+                parts.has_include = true;
+                parts.texts.remarks.push_back(L"Line " + std::to_wstring(line.number) +
+                                              L" includes another file. Such files are not opened, so parts can be missing.");
+            }
+            return true;
+        }
         throw DiagramError{L"Line " + std::to_wstring(line.number) + L" uses \x201C" + std::wstring{name.substr(0, 40)} +
                            L"\x201D. Other files are not opened and macros are not supported.", line.number};
     }
@@ -293,6 +301,9 @@ std::wstring label_text(DiagramLanguage language, std::wstring_view source)
         }
         if (cursor.peek() == L'\\' && cursor.peek(1) == L'n') {
             label += L'\n';
+            cursor.advance(2);
+        } else if (cursor.peek() == L'\\' && cursor.peek(1) == L't' && language == DiagramLanguage::plantuml) {
+            label += L"    ";
             cursor.advance(2);
         } else if (is_marker(language, cursor)) {
             cursor.advance(2);

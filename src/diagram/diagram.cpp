@@ -120,6 +120,9 @@ private:
             source.problem = kind == L"uml" ? std::wstring{} : unsupported_kind(kind);
             return;
         }
+        if (start_ == 0 && !sources_.empty()) {
+            return;  // one too many: nothing is missing
+        }
         if (start_ == 0 || kind != kind_) {
             throw DiagramError{L"The end of a diagram in line " + std::to_wstring(number) + L" has no beginning."};
         }
@@ -348,6 +351,13 @@ private:
                 result.diagrams.push_back(read_plantuml(source));
             } catch (const DiagramError& error) {
                 source.problem = error.problem();
+                // The names in an included file are often what is not known here.
+                const auto include = std::ranges::find_if(
+                    source.lines, [](const Line& line) { return starts_with_word(line.text, L"!include"); });
+                if (include != source.lines.end() && (error.line() == 0 || include->number < error.line())) {
+                    source.problem = L"Line " + std::to_wstring(include->number) + L" uses \x201C!include\x201D. Other files are not opened" +
+                                     (error.line() == 0 ? L", and the rest cannot be drawn alone." : L". " + source.problem);
+                }
             }
         }
         if (result.problem.empty()) {
@@ -387,7 +397,10 @@ std::size_t work_of(const Diagram& diagram) noexcept
         for (const SequenceEvent& event : sequence->events) {
             length += event.text.size();
         }
-        return 1 + sequence->participants.size() + sequence->events.size() + length / characters;
+        for (const SequenceDuration& duration : sequence->durations) {
+            length += duration.text.size();
+        }
+        return 1 + sequence->participants.size() + sequence->events.size() + sequence->durations.size() + length / characters;
     }
     const auto& graph = std::get<GraphDiagram>(diagram);
     std::size_t rows = 0;
