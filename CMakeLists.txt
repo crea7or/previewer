@@ -96,6 +96,7 @@ add_library(previewer_core STATIC
     src/formats/source_format.cpp
     src/formats/svg_format.cpp
     src/formats/table_format.cpp
+    src/highlight/build_lexers.cpp
     src/highlight/clike_lexer.cpp
     src/highlight/css_color.cpp
     src/highlight/css_lexer.cpp

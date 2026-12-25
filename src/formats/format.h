@@ -61,7 +61,8 @@ extern const Format program_format;
 
 [[nodiscard]] std::span<const Format* const> all_formats() noexcept;
 
-// Looks up a type by file name or path; case does not matter.
+// Looks up a type by file name or path; case does not matter. Files with other names are opened as source_format,
+// which looks at their content.
 [[nodiscard]] std::optional<FileType> find_file_type(std::wstring_view file_name) noexcept;
 
 // The type to show the file as. Differs from `type` if the file is not text but is recognized as another

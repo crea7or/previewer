@@ -30,6 +30,10 @@ constexpr wchar_t previous_value[] = L"PreviewerReplaced";
 // over one on the extension. No other extensions use them.
 constexpr std::array<std::wstring_view, 2> script_classes{L"batfile", L"cmdfile"};
 
+// Files without an extension, and those with one that no program has claimed. The first is needed as well: it stays
+// if the user chooses a program for files without extension. Not "*", which would take archives and videos too.
+constexpr std::array<std::wstring_view, 2> unclaimed_classes{L".", L"Unknown"};
+
 // Windows shows these as rendered pages, which is more useful than their source.
 [[nodiscard]] bool is_left_to_windows(std::wstring_view extension) noexcept
 {
@@ -47,6 +51,13 @@ void for_each_extension(Action action)
             }
         }
     }
+}
+
+template <typename Action>
+void for_each_class(Action action)
+{
+    std::ranges::for_each(script_classes, action);
+    std::ranges::for_each(unclaimed_classes, action);
 }
 
 struct KeyCloser {
@@ -215,9 +226,9 @@ void register_handlers(const std::wstring& dll_path)
             register_type(extension, thumbnail_category, thumbnail_class_text);
         }
     });
-    for (const std::wstring_view name : script_classes) {
+    for_each_class([](std::wstring_view name) {
         register_type(name, preview_handler_category, class_for(source_format).id_text);
-    }
+    });
     notify_shell();
 }
 
@@ -232,9 +243,9 @@ void unregister_handlers()
         attempt([extension] { unregister_type(extension, preview_handler_category); });
         attempt([extension] { unregister_type(extension, thumbnail_category); });
     });
-    for (const std::wstring_view name : script_classes) {
+    for_each_class([&attempt](std::wstring_view name) {
         attempt([name] { unregister_type(name, preview_handler_category); });
-    }
+    });
     for (const HandlerClass& handler : handler_classes) {
         attempt([&handler] {
             if (const UniqueKey list = open_key(handler_list_key)) {

@@ -93,6 +93,10 @@ settings, as they replace those of other programs.
 | INI | `.ini` `.cfg` `.conf` `.properties` `.editorconfig` |
 | Shell, PowerShell, batch | `.sh` `.bash` `.zsh` `.ps1` `.psm1` `.psd1` `.bat` `.cmd` |
 | CMake | `CMakeLists.txt` `.cmake` |
+| Make, Docker | `Makefile` `GNUmakefile` `.mk` `.mak`, `Dockerfile` `Containerfile` `.dockerfile` |
+| Settings and lists of tools | `.gitignore` `.gitattributes` `.dockerignore` `CODEOWNERS` `.env` `.npmrc` `.gitconfig` `.bashrc` `.clang-format` `.prettierrc` and more |
+| Any other name without an extension | `LICENSE`, `README` and so on. The first line of a script, such as `#!/bin/bash`, tells its language |
+| Extensions that no program has claimed | As text, or as what the content is |
 | Plain text | `.txt` `.text` `.log` |
 | Windows programs: properties, imports and exports | `.exe` `.dll` |
 | Binary, as hexadecimal numbers | `.bin` `.dat`, and any of the above, if it is not text |
@@ -100,6 +104,9 @@ settings, as they replace those of other programs.
 A binary file with one of these extensions that is really a program or a DDS, TGA, PSD or QOI image is shown
 as what it is, so a `.dat` file can show a picture. TGA images are only recognised if they end with the
 signature of TGA 2.0. A `.bin` or `.dat` file that contains text is shown as text.
+
+Files like `.env` can contain passwords. The preview shows them as soon as the file is selected, so take care when
+others see your screen.
 
 `.html` and `.htm` are left to Windows, which shows the rendered page.
 

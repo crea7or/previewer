@@ -46,6 +46,34 @@ void test_file_types()
         }
     }
     CHECK(find_file_type(L"a.dll")->format == &program_format);
+
+    const auto language = [](const wchar_t* name) { return find_file_type(name)->language; };
+    CHECK(language(L"C:\\x\\Makefile") == Language::makefile && language(L"rules.mk") == Language::makefile);
+    CHECK(language(L"Dockerfile") == Language::dockerfile && language(L"Dockerfile.test") == Language::dockerfile);
+    CHECK(language(L".gitignore") == Language::patterns && language(L"CODEOWNERS") == Language::patterns);
+    CHECK(language(L".env") == Language::ini && language(L".env.local") == Language::ini);
+    CHECK(language(L"Makefile.toml") == Language::toml);  // the extension comes first
+    CHECK(!find_file_type(L"LICENSE") && !find_file_type(L"notes.env.local") && !find_file_type(L"name."));
+}
+
+void test_scripts_without_extension()
+{
+    const auto language = [](const wchar_t* line) { return language_from_first_line(line); };
+    CHECK(language(L"#!/bin/sh") == Language::shell);
+    CHECK(language(L"#! /usr/bin/env bash\r") == Language::shell);
+    CHECK(language(L"#!/usr/bin/env -S LANG=C python3.12 -u") == Language::python);
+    CHECK(language(L"#!/usr/local/bin/node --harmony") == Language::javascript);
+    CHECK(language(L"#!/usr/bin/perl") == Language::plain);
+    CHECK(language(L"#!") == Language::plain && language(L"#!/usr/bin/env") == Language::plain);
+    CHECK(language(L"#!/") == Language::plain && language(L"#!3.12") == Language::plain);
+    CHECK(language(L"") == Language::plain && language(L"# /bin/sh") == Language::plain);
+
+    // The outline shows that the language was found.
+    constexpr const char* script = "#!/usr/bin/env python3\ndef greet():\n    pass\n";
+    CHECK(preview_of(L"greet", script).view->has_outline());
+    CHECK(!preview_of(L"greet.txt", script).view->has_outline());
+    CHECK(!preview_of(L"LICENSE", "MIT License\n").view->has_outline());
+    CHECK(preview_of(L"LICENSE", "MIT License\n").view->text() == L"MIT License\n");
 }
 
 void test_markdown()
@@ -370,6 +398,7 @@ void test_hex_dump()
 void run_document_tests()
 {
     test_file_types();
+    test_scripts_without_extension();
     test_markdown();
     test_large_markdown();
     test_markdown_autolinks();

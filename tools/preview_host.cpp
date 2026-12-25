@@ -157,12 +157,9 @@ void open_file(IUnknown& handler, const std::filesystem::path& file)
 
 [[nodiscard]] ComPtr<IPreviewHandler> create_handler(const std::filesystem::path& file)
 {
-    const auto type = find_file_type(file.native());
-    if (!type) {
-        throw HResultError{HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION)};
-    }
+    const FileType type = find_file_type(file.native()).value_or(FileType{.format = &source_format});
     ComPtr<IPreviewHandler> handler;
-    check(load_factory(class_for(*type->format).id)->CreateInstance(nullptr, IID_PPV_ARGS(&handler)));
+    check(load_factory(class_for(*type.format).id)->CreateInstance(nullptr, IID_PPV_ARGS(&handler)));
     open_file(*handler.Get(), file);
     return handler;
 }

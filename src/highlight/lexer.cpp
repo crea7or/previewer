@@ -26,6 +26,9 @@ LexState lex_line(Language language, std::wstring_view text, LineRange line, Lex
     case Language::powershell: return detail::lex_powershell(text, line, state, tokens);
     case Language::batch: return detail::lex_batch(text, line, state, tokens);
     case Language::cmake: return detail::lex_cmake(text, line, state, tokens);
+    case Language::makefile: return detail::lex_makefile(text, line, state, tokens);
+    case Language::dockerfile: return detail::lex_dockerfile(text, line, state, tokens);
+    case Language::patterns: return detail::lex_patterns(text, line, state, tokens);
     case Language::plantuml:
     case Language::mermaid: return detail::lex_diagram(language, text, line, state, tokens);
     case Language::hex_dump: return detail::lex_hex_dump(text, line, state, tokens);

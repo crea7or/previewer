@@ -54,11 +54,7 @@ void save_png(IWICImagingFactory& factory, IWICBitmap& bitmap, const std::filesy
 void draw(const std::filesystem::path& path, const Options& options, IWICImagingFactory& factory,
           const std::shared_ptr<Graphics>& graphics)
 {
-    const auto type = find_file_type(path.c_str());
-    if (!type) {
-        std::printf("%ls: no preview for this name\n", path.filename().c_str());
-        return;
-    }
+    const FileType type = find_file_type(path.c_str()).value_or(FileType{.format = &source_format});
     std::ifstream file{path, std::ios::binary};
     if (!file) {
         std::printf("%ls: cannot be read\n", path.filename().c_str());
@@ -68,7 +64,7 @@ void draw(const std::filesystem::path& path, const Options& options, IWICImaging
     MemorySource source{std::as_bytes(std::span{content})};
 
     const auto start = Clock::now();
-    auto opened = open_file(*type, source);
+    auto opened = open_file(type, source);
     const Preview preview = opened.make_preview(graphics);
     DocumentView& view = *preview.view;
     static_cast<void>(view.layout(options.width, 1000.0F, 0.0));

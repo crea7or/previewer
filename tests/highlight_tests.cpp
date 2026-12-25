@@ -194,6 +194,42 @@ void test_script_languages()
     CHECK(has(cmake, L"f($<$<CONFIG:Debug>:x>)", L"$<$<CONFIG:Debug>:x>", attribute));
 }
 
+void test_build_files()
+{
+    using enum TokenKind;
+    constexpr auto make = Language::makefile;
+    CHECK(has(make, L"CC ?= gcc", L"CC", attribute));
+    CHECK(has(make, L"A := b:c", L"A", attribute));
+    CHECK(has(make, L"all: $(A) b # c", L"all", function));
+    CHECK(has(make, L"all: $(A) b # c", L"$(A)", attribute));
+    CHECK(has(make, L"all: $(A) b # c", L"# c", comment));
+    CHECK(has(make, L"$(call f,$(x:y=z)): b", L"$(call f,$(x:y=z))", attribute));
+    CHECK(has(make, L".PHONY: x", L".PHONY", constant));
+    CHECK(has(make, L"  ifeq ($(A),b)", L"ifeq", keyword));
+    CHECK(has(make, L"export A = 1", L"export", keyword) && has(make, L"export A = 1", L"A", attribute));
+    CHECK(has(make, L"define: x", L"define", function));  // a target
+    CHECK(has(make, L"\t@echo \"a $@ b\" $$x", L"$@", attribute));
+    CHECK(has(make, L"\t@echo \"a $@ b\" $$x", L"$$x", attribute));
+    CHECK(has(make, L"\techo a#b # c", L"# c", comment));
+    CHECK(has(make, L"# a \\\nb: c", L"b: c", comment));
+    CHECK(has(make, L"A = b \\\n c: d\ne: f", L"e", function));
+    CHECK(!has(make, L"A = b \\\nc: d\ne: f", L"c", function));
+    CHECK(has(make, L"A = $(b", L"$(b", attribute) && !has(make, L"\tif x: y", L"if", keyword));
+
+    constexpr auto docker = Language::dockerfile;
+    CHECK(has(docker, L"FROM a AS b", L"FROM", keyword) && has(docker, L"from a as b", L"as", keyword));
+    CHECK(has(docker, L"ONBUILD RUN x", L"RUN", keyword) && !has(docker, L"RUN run", L"run", keyword));
+    CHECK(has(docker, L"COPY --from=a b c", L"--from", attribute));
+    CHECK(has(docker, L"ENV A=\"b $C\" 80", L"$C", attribute) && has(docker, L"EXPOSE 80", L"80", number));
+    CHECK(has(docker, L"RUN a \\\n # b\n && env\nUSER c", L"# b", comment));
+    CHECK(!has(docker, L"RUN a \\\nenv b\nUSER c", L"env", keyword));
+    CHECK(has(docker, L"RUN a \\\n # b\n && env\nUSER c", L"USER", keyword));
+
+    constexpr auto patterns = Language::patterns;
+    CHECK(has(patterns, L"# a\n!b", L"# a", comment) && has(patterns, L"# a\n!b", L"!", keyword));
+    CHECK(!has(patterns, L"a #b", L"#b", comment));
+}
+
 void test_data_languages()
 {
     using enum TokenKind;
@@ -536,6 +572,7 @@ void run_highlight_tests()
     test_html();
     test_csharp_java_go();
     test_script_languages();
+    test_build_files();
     test_data_languages();
     test_outline();
     test_contrast_theme();

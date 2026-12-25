@@ -110,6 +110,10 @@ void test_registration()
     CHECK(read(category(L"batfile")) == read(category(L".rs")));
     CHECK(read(category(L"cmdfile")) == read(category(L".rs")));
     CHECK(read(L"Software\\Classes\\CLSID\\" + markdown + L"\\InprocServer32") == L"C:\\x\\previewer.dll");
+    for (const wchar_t* const name : {L".", L"Unknown", L".gitignore", L".env", L".mk"}) {
+        CHECK(read(category(name)) == read(category(L".rs")));
+    }
+    CHECK(!exists(L"Software\\Classes\\Makefile") && !exists(L"Software\\Classes\\*"));
     const std::wstring thumbnails = read(thumbnail(L".svg"));
     CHECK(thumbnails == L"{55DE9D06-312F-4E36-A36E-3E960DE3F7C3}");
     CHECK(read(thumbnail(L".psd")) == thumbnails);
@@ -126,6 +130,8 @@ void test_registration()
     scratch.leave();
 
     CHECK(read(category(L".md")) == other);
+    CHECK(!exists(L"Software\\Classes\\.") && !exists(L"Software\\Classes\\Unknown"));
+    CHECK(!exists(L"Software\\Classes\\.gitignore"));
     CHECK(read(thumbnail(L".psd")) == other);
     CHECK(!exists(L"Software\\Classes\\.svg"));
     CHECK(!exists(L"Software\\Classes\\CLSID\\" + thumbnails));

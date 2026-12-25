@@ -5,6 +5,7 @@
 #include "views/views.h"
 
 #include <algorithm>
+#include <string>
 
 namespace previewer {
 namespace {
@@ -19,6 +20,20 @@ namespace {
            std::ranges::any_of(bytes.first(2 * packet), [](std::byte value) { return value == std::byte{0}; });
 }
 
+// For files whose name says nothing.
+[[nodiscard]] Language language_of_script(std::span<const std::byte> bytes)
+{
+    constexpr std::size_t longest = 200;
+    std::wstring line;
+    for (const std::byte value : bytes.first(std::min(bytes.size(), longest))) {
+        if (value == std::byte{'\n'}) {
+            break;
+        }
+        line.push_back(static_cast<wchar_t>(value));
+    }
+    return language_from_first_line(line);
+}
+
 MakePreview open(const FileType& type, ByteSource& file)
 {
     FileContent content = read_start(file, type.format->max_bytes);
@@ -28,8 +43,9 @@ MakePreview open(const FileType& type, ByteSource& file)
                                L"This is a video file (MPEG transport stream), not TypeScript.", graphics)};
         };
     }
-    return open_text(type.language, std::move(content),
-                     [language = type.language](const std::wstring& text, bool truncated,
+    const Language language = type.name.empty() ? language_of_script(content.bytes) : type.language;
+    return open_text(language, std::move(content),
+                     [language](const std::wstring& text, bool truncated,
                                                 const std::shared_ptr<Graphics>& graphics) {
                          auto formatted = language == Language::json && !truncated ? format_json(text) : std::nullopt;
                          return formatted ? make_text_view(std::move(*formatted), language, false, graphics) : nullptr;

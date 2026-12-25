@@ -31,6 +31,9 @@ enum class Language : std::uint8_t {
     powershell,
     batch,
     cmake,
+    makefile,
+    dockerfile,
+    patterns,  // .gitignore and similar lists
     plantuml,
     mermaid,
     hex_dump,  // what make_hex_dump() writes
@@ -38,7 +41,8 @@ enum class Language : std::uint8_t {
 };
 inline constexpr std::size_t language_count = static_cast<std::size_t>(Language::markdown) + 1;
 
-// An extension with its dot, in lower case, or the whole name of a file.
+// An extension with its dot, in lower case, or the whole name of a file. Windows takes a name like .gitignore for an
+// extension.
 struct FileName {
     std::wstring_view name;
     Language language = Language::plain;
@@ -51,6 +55,9 @@ struct FileName {
 
 // Language for a Markdown code fence such as "cpp" or "ts"; plain if unknown.
 [[nodiscard]] Language language_from_fence(std::wstring_view name) noexcept;
+
+// Language of a script by its first line, such as "#!/usr/bin/env python3"; plain if there is none or it is unknown.
+[[nodiscard]] Language language_from_first_line(std::wstring_view line) noexcept;
 
 [[nodiscard]] bool equals_ignore_case(std::wstring_view a, std::wstring_view b) noexcept;  // ASCII letters only
 

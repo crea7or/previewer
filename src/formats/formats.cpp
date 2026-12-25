@@ -34,7 +34,11 @@ std::optional<FileType> find_file_type(std::wstring_view file_name) noexcept
         return whole;
     }
     const auto dot = name.rfind(L'.');
-    return dot == std::wstring_view::npos ? std::nullopt : find_name(name.substr(dot));
+    if (dot == std::wstring_view::npos) {
+        return std::nullopt;
+    }
+    const auto by_extension = find_name(name.substr(dot));
+    return by_extension ? by_extension : find_name(name.substr(0, dot));  // .env.local, Dockerfile.test
 }
 
 FileType recognize_type(const FileType& type, ByteSource& file)

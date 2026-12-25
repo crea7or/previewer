@@ -147,7 +147,7 @@ namespace {
 [[nodiscard]] Preview preview_of(std::wstring_view name, std::string_view text)
 {
     MemorySource file{std::as_bytes(std::span{text})};
-    return open_file(find_file_type(name).value(), file).make_preview(Graphics::shared());
+    return open_file(find_file_type(name).value_or(FileType{.format = &source_format}), file).make_preview(Graphics::shared());
 }
 
 }  // namespace previewer::tests
