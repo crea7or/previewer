@@ -200,6 +200,9 @@ LRESULT CALLBACK OutlinePanel::list_proc(HWND list, UINT message, WPARAM wparam,
                                          DWORD_PTR parent) noexcept
 {
     const auto owner = reinterpret_cast<HWND>(parent);
+    if (message == WM_KEYDOWN || message == WM_KEYUP || message == WM_CHAR) {
+        ::SendMessageW(owner, key_arrived, 0, 0);
+    }
     switch (message) {
     case WM_KEYDOWN:
         if (wparam == VK_ESCAPE) {

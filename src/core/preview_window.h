@@ -45,6 +45,7 @@ public:
 
     // Sent to the window: returns 1 if the document is there.
     static constexpr UINT is_loaded = WM_APP + 6;  // returns a Content
+    static constexpr UINT deliver_key = WM_APP + 9;
 
     void set_parent(HWND parent, const RECT& bounds);
     void set_bounds(const RECT& bounds);
@@ -52,6 +53,8 @@ public:
     void focus() noexcept;
 
     // Offers a message before the host acts on it. Returns true if it is done with.
+    // Returns true if the host has nothing more to do. Some hosts, prevhost.exe among them, translate and dispatch
+    // the message even then. Each key takes effect once in both cases.
     bool translate(const MSG& message);
 
     // Handles a key pressed in the document. Returns false if the key is not ours.
@@ -73,6 +76,12 @@ private:
 
     static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept;
     LRESULT handle_message(UINT message, WPARAM wparam, LPARAM lparam);
+    bool translate_own(const MSG& message);
+    void deliver_waiting_key();
+    [[nodiscard]] bool was_translated(UINT message, WPARAM wparam, LPARAM lparam) noexcept;
+
+    std::optional<MSG> translated_key_;  // of this window: already handled, but the host may dispatch it too
+    std::optional<MSG> waiting_key_;     // of the search box or outline: for the host to dispatch, or else for us
 
     void on_paint();
     void on_size();

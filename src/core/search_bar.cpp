@@ -193,6 +193,9 @@ LRESULT CALLBACK SearchBar::edit_proc(HWND edit, UINT message, WPARAM wparam, LP
                                       DWORD_PTR parent) noexcept
 {
     const auto owner = reinterpret_cast<HWND>(parent);
+    if (message == WM_KEYDOWN || message == WM_KEYUP || message == WM_CHAR) {
+        ::SendMessageW(owner, key_arrived, 0, 0);
+    }
     switch (message) {
     case WM_GETDLGCODE: return DLGC_WANTALLKEYS | ::DefSubclassProc(edit, message, wparam, lparam);
     case WM_KEYDOWN:

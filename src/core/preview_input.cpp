@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <utility>
 
 namespace previewer {
 namespace {
@@ -33,18 +35,14 @@ constexpr UINT drag_interval = 30;  // milliseconds
 
 bool PreviewWindow::translate(const MSG& message)
 {
+    deliver_waiting_key();
+    translated_key_.reset();
     if (message.hwnd == window_) {
-        // Explorer would open the menu of the file. Posted, because the menu waits for the user
-        // and Explorer waits for us.
-        const bool menu_key = message.wParam == VK_APPS && (message.message == WM_KEYDOWN || message.message == WM_KEYUP);
-        const bool shift_f10 = message.message == WM_SYSKEYDOWN && message.wParam == VK_F10 && is_down(VK_SHIFT);
-        if (menu_key || shift_f10) {
-            if (message.message != WM_KEYDOWN) {
-                ::PostMessageW(window_, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(window_), MAKELPARAM(-1, -1));
-            }
-            return true;
+        const bool is_done = translate_own(message);
+        if (is_done) {
+            translated_key_ = message;
         }
-        return message.message == WM_KEYDOWN && handle_key(static_cast<UINT>(message.wParam));
+        return is_done;
     }
     const bool is_ours = (search_bar_ && search_bar_->owns(message.hwnd)) || (outline_ && outline_->owns(message.hwnd));
     if (!is_ours) {
@@ -57,9 +55,43 @@ bool PreviewWindow::translate(const MSG& message)
     if (!is_typing || leaves) {
         return false;
     }
-    ::TranslateMessage(&message);
-    ::DispatchMessageW(&message);
+    // If the host dispatches it, it arrives before the posted message.
+    waiting_key_ = message;
+    ::PostMessageW(window_, deliver_key, 0, 0);
     return true;
+}
+
+void PreviewWindow::deliver_waiting_key()
+{
+    if (const auto message = std::exchange(waiting_key_, std::nullopt)) {
+        ::TranslateMessage(&*message);
+        ::DispatchMessageW(&*message);
+    }
+}
+
+bool PreviewWindow::was_translated(UINT message, WPARAM wparam, LPARAM lparam) noexcept
+{
+    const bool is_same = translated_key_ && translated_key_->message == message && translated_key_->wParam == wparam &&
+                         translated_key_->lParam == lparam && translated_key_->time == static_cast<DWORD>(::GetMessageTime());
+    if (is_same) {
+        translated_key_.reset();
+    }
+    return is_same;
+}
+
+bool PreviewWindow::translate_own(const MSG& message)
+{
+    // Explorer would open the menu of the file. Posted, because the menu waits for the user
+    // and Explorer waits for us.
+    const bool menu_key = message.wParam == VK_APPS && (message.message == WM_KEYDOWN || message.message == WM_KEYUP);
+    const bool shift_f10 = message.message == WM_SYSKEYDOWN && message.wParam == VK_F10 && is_down(VK_SHIFT);
+    if (menu_key || shift_f10) {
+        if (message.message != WM_KEYDOWN) {
+            ::PostMessageW(window_, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(window_), MAKELPARAM(-1, -1));
+        }
+        return true;
+    }
+    return message.message == WM_KEYDOWN && handle_key(static_cast<UINT>(message.wParam));
 }
 
 bool PreviewWindow::handle_key(UINT virtual_key)

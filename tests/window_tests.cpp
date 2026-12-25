@@ -2,6 +2,7 @@
 
 #include "tests/difficult_stream.h"
 #include "tests/test.h"
+#include "highlight/language.h"
 #include "core/error.h"
 #include "core/preview_window.h"
 #include "formats/format.h"
@@ -501,6 +502,45 @@ void test_context_menu(PreviewWindow& window)
     CHECK(::PeekMessageW(&posted, window.handle(), WM_CONTEXTMENU, WM_CONTEXTMENU, PM_REMOVE) != FALSE);
 }
 
+// Some hosts dispatch a key although translate() has handled it, as prevhost.exe does, others do not.
+void test_keys_from_hosts(PreviewWindow& window)
+{
+    for (const bool always_dispatches : {false, true}) {
+        const auto type = [&](HWND target, WPARAM key) {
+            ::PostMessageW(target, WM_KEYDOWN, key, 1);
+            ::PostMessageW(target, WM_KEYUP, key, static_cast<LPARAM>(0xC0000001));
+            MSG message{};
+            while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+                const bool is_key = message.message >= WM_KEYFIRST && message.message <= WM_KEYLAST;
+                const bool is_done = is_key && window.translate(message);
+                if (!is_done || always_dispatches) {
+                    ::TranslateMessage(&message);
+                    ::DispatchMessageW(&message);
+                }
+            }
+        };
+        const auto query = [&] {
+            std::array<wchar_t, 16> text{};
+            ::GetWindowTextW(search_edit(window), text.data(), static_cast<int>(text.size()));
+            return std::wstring{text.data()};
+        };
+        window.show(preview_of(L"a.md", "# abba"));
+        type(window.handle(), 'S');  // twice would show the document again
+        type(window.handle(), VK_F3);
+        REQUIRE(search_edit(window) != nullptr);
+        for (const wchar_t key : {L'A', L'B', L'B', L'A'}) {
+            type(search_edit(window), key);
+        }
+        CHECK(equals_ignore_case(query(), L"abba"));
+        type(search_edit(window), VK_BACK);
+        CHECK(equals_ignore_case(query(), L"abb"));
+        type(search_edit(window), VK_ESCAPE);
+        CHECK(search_edit(window) == nullptr);
+        press(window, 'A', VK_CONTROL);
+        CHECK(window.selected_text() == L"# abba");
+    }
+}
+
 void report_search_speed(PreviewWindow& window)
 {
     std::string source;
@@ -794,6 +834,7 @@ void test_window()
                 test_failing_view(window);
                 test_paint_errors(window);
                 test_context_menu(window);
+                test_keys_from_hosts(window);
                 report_search_speed(window);
             }
             test_settings(parent);

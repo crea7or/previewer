@@ -480,6 +480,9 @@ void PreviewWindow::paint_failure(HDC dc) const noexcept
 
 LRESULT PreviewWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam)
 {
+    if (was_translated(message, wparam, lparam)) {
+        return 0;
+    }
     switch (message) {
     case WM_ERASEBKGND: return 1;
     case WM_DESTROY:
@@ -503,6 +506,9 @@ LRESULT PreviewWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam
     case WM_RBUTTONDOWN: focus(); return 0;
     case WM_CONTEXTMENU: on_context_menu(lparam); return 0;
     case SearchBar::query_changed: on_query_changed(); return 0;
+    case SearchBar::key_arrived:
+    case OutlinePanel::key_arrived: waiting_key_.reset(); return 0;
+    case deliver_key: deliver_waiting_key(); return 0;
     case SearchBar::step: go_to_match(wparam != 0); return 0;
     case SearchBar::closed: close_search(); return 0;
     case OutlinePanel::chosen: go_to_entry(static_cast<std::size_t>(wparam)); return 0;

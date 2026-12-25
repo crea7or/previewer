@@ -17,6 +17,7 @@ public:
     // Sent to the parent.
     static constexpr UINT chosen = WM_APP + 4;  // wparam: index of the entry
     static constexpr UINT closed = WM_APP + 5;
+    static constexpr UINT key_arrived = WM_APP + 8;  // sent before a key message is handled
 
     OutlinePanel(HWND parent, const Theme& theme);
     ~OutlinePanel();

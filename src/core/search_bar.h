@@ -18,6 +18,7 @@ public:
     static constexpr UINT query_changed = WM_APP + 1;
     static constexpr UINT step = WM_APP + 2;  // wparam: 1 for the next match, 0 for the previous one
     static constexpr UINT closed = WM_APP + 3;
+    static constexpr UINT key_arrived = WM_APP + 7;  // sent before a key message is handled
 
     static constexpr float bottom = 42.0F;  // where the bar ends, in DIPs
 
