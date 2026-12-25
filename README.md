@@ -1,14 +1,26 @@
 # Previewer
 
-Fast previews of Markdown, source code, tables, SVG, texture images and programs in the Windows Explorer
+Fast previews of Markdown, diagrams, source code, tables, SVG, texture images and programs in the Windows Explorer
 preview pane.
 Select a file, press `Alt+P`, and read it without opening anything.
+
+**A replacement for the Microsoft PowerToys file previews, light-years ahead** for people who read code and
+documents: diagrams, search, an outline and program properties, without a browser engine.
+[See the comparison](#compared-with-powertoys).
 
 ![A Markdown file in the preview](docs/markdown.png)
 
 | Source code | SVG |
 |---|---|
 | ![Highlighted C++ code](docs/code.png) | ![An SVG drawing](docs/svg.png) |
+
+| PlantUML | Mermaid |
+|---|---|
+| ![A sequence diagram](docs/sequence.png) | ![A flowchart](docs/flowchart.png) |
+
+Search and outline:
+
+![Matches of a search in C++ code, with the list of its classes and functions](docs/search.png)
 
 - **Fast.** Native C++ and Direct2D. No browser engine, nothing else to install.
 - **More than a picture.** Search, select and copy text, zoom, and switch between the formatted
@@ -37,6 +49,25 @@ The programs are not signed, so Windows may ask for confirmation.
 **Update:** run `unregister.cmd`, replace the files, run `register.cmd`. **Remove or move:** run
 `unregister.cmd` first; it restores the previews you had before. If files are in use, close the preview
 pane and end `prevhost.exe` in Task Manager; for thumbnails, close the folder windows.
+
+## Compared with PowerToys
+
+What the [PowerToys documentation](https://learn.microsoft.com/windows/powertoys/file-explorer) and source code
+said in December 2026:
+
+| | Previewer | PowerToys |
+|---|---|---|
+| PlantUML and Mermaid diagrams | Drawn, also in Markdown | Not mentioned |
+| Search, outline, switch to the source | Yes | Not mentioned |
+| Properties of `.exe` and `.dll`, bytes of binary files | Yes | Not mentioned |
+| DDS, TGA, PSD images | Yes | Not mentioned |
+| Drawn with | Direct2D, native C++ | WebView2 for Markdown |
+| Source code | The languages below | More than 150 file extensions |
+| Local images in Markdown | Only embedded ones | Yes, if turned on |
+| PDF, G-code, STL | No | Yes (STL: thumbnails only) |
+
+Both can be installed. For the files that Previewer should show, turn off the previews of PowerToys in its
+settings, as they replace those of other programs.
 
 ## Supported files
 
