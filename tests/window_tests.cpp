@@ -332,7 +332,7 @@ void test_late_fonts(HWND parent)
     };
     const auto open = [&] {
         auto window = std::make_unique<PreviewWindow>(parent, RECT{0, 0, 600, 400}, graphics,
-                                                      make_theme(RGB(255, 255, 255)));
+                                                      RGB(255, 255, 255));
         window->show_later(load);
         return window;
     };
@@ -342,7 +342,7 @@ void test_late_fonts(HWND parent)
     const auto still_open = open();
     auto window = open();
     CHECK(!press(*window, VK_DOWN) && !press(*window, 'F', VK_CONTROL) && !press(*window, 'S'));
-    window->set_theme(make_theme(RGB(0, 0, 0)));
+    window->set_host_background(RGB(0, 0, 0));
     window->set_bounds(RECT{0, 0, 300, 200});
     wait(std::chrono::milliseconds{50});
     CHECK(loads == 0 && !is_loaded(*window));
@@ -363,7 +363,7 @@ void test_settings(HWND parent)
     constexpr wchar_t key[] = L"Software\\PreviewerTest-Settings";
     const auto open = [&] {
         return std::make_unique<PreviewWindow>(parent, RECT{0, 0, 600, 400}, Graphics::shared(),
-                                               make_theme(RGB(255, 255, 255)), Settings{key});
+                                               RGB(255, 255, 255), Settings{key});
     };
     CHECK(Settings{}.zoom() == 1.0F && !Settings{}.dark_canvas());
     auto window = open();
@@ -388,6 +388,72 @@ void test_settings(HWND parent)
     window->show(preview_of(L"b.txt", "text"));
     CHECK(window->zoom() == 8.0F);
     window.reset();
+    CHECK(::RegDeleteTreeW(HKEY_CURRENT_USER, key) == ERROR_SUCCESS);
+}
+
+// Long enough for the timer that makes the watchers.
+void deliver_messages()
+{
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds{100}) {
+        MSG message{};
+        while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+            ::DispatchMessageW(&message);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+}
+
+void test_theme_choice(HWND parent)
+{
+    if (system_uses_high_contrast()) {
+        return;  // it comes before every choice
+    }
+    constexpr COLORREF white = RGB(255, 255, 255);
+    constexpr COLORREF black = RGB(0, 0, 0);
+    // Explorer asks for white in dark mode too.
+    CHECK(make_theme(white, ThemeChoice::windows).dark == make_theme(std::nullopt, ThemeChoice::windows).dark);
+    CHECK(make_theme(black, ThemeChoice::windows).dark == make_theme(std::nullopt, ThemeChoice::windows).dark);
+    CHECK(make_theme(white, ThemeChoice::dark).dark && !make_theme(black, ThemeChoice::light).dark);
+    CHECK(to_colorref(make_theme(white, ThemeChoice::dark)[ThemeColor::background]) != white);
+    CHECK(to_colorref(make_theme(RGB(9, 9, 9), ThemeChoice::dark)[ThemeColor::background]) == RGB(9, 9, 9));
+
+    constexpr wchar_t key[] = L"Software\\PreviewerTest-Theme";
+    const auto open = [&](Settings settings) {
+        auto window = std::make_unique<PreviewWindow>(parent, RECT{0, 0, 600, 400}, Graphics::shared(), white,
+                                                      std::move(settings));
+        window->show(preview_of(L"a.md", "# A"));
+        return window;
+    };
+    CHECK(!Settings{}.theme() && Settings{key}.theme() == ThemeChoice::windows);
+    const auto first = open(Settings{key});
+    const auto second = open(Settings{key});
+    const auto forgetful = open(Settings{});
+    deliver_messages();
+    const bool windows_dark = make_theme(std::nullopt, ThemeChoice::windows).dark;
+    CHECK(first->is_dark() == windows_dark && !forgetful->is_dark());
+    CHECK(press(*first, 'T'));
+    CHECK(first->is_dark() != windows_dark);
+    CHECK(Settings{key}.theme() == (windows_dark ? ThemeChoice::light : ThemeChoice::dark));
+    deliver_messages();
+    CHECK(second->is_dark() != windows_dark);  // an open preview follows
+    CHECK(open(Settings{key})->is_dark() != windows_dark);
+    CHECK(press(*forgetful, 'T'));
+    deliver_messages();
+    CHECK(forgetful->is_dark());
+
+    // What Windows sends after a change of its settings.
+    Settings{key}.set_theme(ThemeChoice::windows);
+    HWND watcher = nullptr;
+    while ((watcher = ::FindWindowExW(nullptr, watcher, L"PreviewerThemeWatcher", nullptr)) != nullptr) {
+        if (::GetWindowThreadProcessId(watcher, nullptr) == ::GetCurrentThreadId()) {
+            ::SendMessageW(watcher, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
+        }
+    }
+    deliver_messages();
+    CHECK(first->is_dark() == windows_dark && second->is_dark() == windows_dark);
+    Settings{key}.set_theme(static_cast<ThemeChoice>(77));
+    CHECK(Settings{key}.theme() == ThemeChoice::windows);
     CHECK(::RegDeleteTreeW(HKEY_CURRENT_USER, key) == ERROR_SUCCESS);
 }
 
@@ -569,7 +635,7 @@ void test_pages_at_high_zoom(HWND parent)
     }
     const auto graphics = Graphics::shared();
     for (const int side : {190, 320, 328, 700}) {  // 24, 40, 41 and 88 units, without the scroll bars
-        PreviewWindow window{parent, RECT{0, 0, side, side}, graphics, make_theme(RGB(255, 255, 255)), Settings{}};
+        PreviewWindow window{parent, RECT{0, 0, side, side}, graphics, RGB(255, 255, 255), Settings{}};
         window.show(preview_of(L"a.txt", lines));
         ::SendMessageW(window.handle(), WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, 30 * WHEEL_DELTA), 0);
         const auto position = [&window](int bar) {
@@ -672,7 +738,7 @@ void test_long_markdown(HWND parent)
         text += i % 10'000 == 5'000 ? "## Section " + std::to_string(i) + "\n\n" : "";
     }
     text += "## Last section\n\n[up](#section-15000) The end.";
-    PreviewWindow window{parent, RECT{0, 0, 600, 400}, Graphics::shared(), make_theme(RGB(255, 255, 255)), Settings{}};
+    PreviewWindow window{parent, RECT{0, 0, 600, 400}, Graphics::shared(), RGB(255, 255, 255), Settings{}};
     window.show(preview_of(L"a.md", text));
 
     const auto position = [&window] { return ::GetScrollPos(window.handle(), SB_VERT); };
@@ -737,7 +803,7 @@ void test_end_while_loading(HWND parent)
         text += "Line\n\n![Dot](data:image/png;base64," + png + ")\n\n";
     }
     for (const bool moves : {false, true}) {
-        PreviewWindow window{parent, RECT{0, 0, 600, 400}, Graphics::shared(), make_theme(RGB(255, 255, 255)), Settings{}};
+        PreviewWindow window{parent, RECT{0, 0, 600, 400}, Graphics::shared(), RGB(255, 255, 255), Settings{}};
         window.show(preview_of(L"a.md", text + "end"));
         press(window, VK_END);
         if (moves) {
@@ -825,7 +891,7 @@ void test_window()
             CHECK(parent != nullptr);
             hold_key(VK_SHIFT, false);
             {
-                PreviewWindow window{parent, RECT{0, 0, 600, 400}, Graphics::shared(), make_theme(RGB(255, 255, 255))};
+                PreviewWindow window{parent, RECT{0, 0, 600, 400}, Graphics::shared(), RGB(255, 255, 255)};
                 test_selection(window);
                 test_search_box(window);
                 test_source_view(window);
@@ -838,6 +904,7 @@ void test_window()
                 report_search_speed(window);
             }
             test_settings(parent);
+            test_theme_choice(parent);
             test_late_fonts(parent);
             test_closing_while_opening(parent);
             test_pages_at_high_zoom(parent);

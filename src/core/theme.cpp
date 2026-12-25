@@ -40,12 +40,19 @@ constexpr Palette dark_palette{
     return luminance < 128 * 1000;
 }
 
-[[nodiscard]] bool system_uses_high_contrast() noexcept
+[[nodiscard]] bool wants_dark(std::optional<COLORREF> host_background, ThemeChoice choice) noexcept
 {
-    HIGHCONTRASTW settings{};
-    settings.cbSize = sizeof(settings);
-    return ::SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(settings), &settings, 0) != FALSE &&
-           (settings.dwFlags & HCF_HIGHCONTRASTON) != 0;
+    switch (choice) {
+    case ThemeChoice::light: return false;
+    case ThemeChoice::dark: return true;
+    case ThemeChoice::host:
+        if (host_background) {
+            return is_dark(*host_background);
+        }
+        break;
+    case ThemeChoice::windows: break;
+    }
+    return system_uses_dark_mode();
 }
 
 [[nodiscard]] D2D1_COLOR_F from_colorref(COLORREF color) noexcept
@@ -83,6 +90,14 @@ constexpr Palette dark_palette{
 
 }  // namespace
 
+bool system_uses_high_contrast() noexcept
+{
+    HIGHCONTRASTW settings{};
+    settings.cbSize = sizeof(settings);
+    return ::SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(settings), &settings, 0) != FALSE &&
+           (settings.dwFlags & HCF_HIGHCONTRASTON) != 0;
+}
+
 float contrast(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b) noexcept
 {
     const float first = luminance(a) + 0.05F;
@@ -111,7 +126,7 @@ Theme make_contrast_theme(const ContrastColors& colors) noexcept
     return theme;
 }
 
-Theme make_theme(std::optional<COLORREF> host_background)
+Theme make_theme(std::optional<COLORREF> host_background, ThemeChoice choice)
 {
     if (system_uses_high_contrast()) {
         return make_contrast_theme(ContrastColors{.background = ::GetSysColor(COLOR_WINDOW),
@@ -121,12 +136,12 @@ Theme make_theme(std::optional<COLORREF> host_background)
                                                   .highlight = ::GetSysColor(COLOR_HIGHLIGHT)});
     }
     Theme theme;
-    theme.dark = host_background ? is_dark(*host_background) : system_uses_dark_mode();
+    theme.dark = wants_dark(host_background, choice);
     const Palette& palette = theme.dark ? dark_palette : light_palette;
     for (std::size_t i = 0; i < palette.size(); ++i) {
         theme.colors[i] = D2D1::ColorF(palette[i]);
     }
-    if (host_background) {
+    if (host_background && is_dark(*host_background) == theme.dark) {
         // Blend in with the pane around us.
         theme.colors[static_cast<std::size_t>(ThemeColor::background)] = from_colorref(*host_background);
     }

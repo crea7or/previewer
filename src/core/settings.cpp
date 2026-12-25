@@ -7,6 +7,7 @@ namespace {
 
 constexpr wchar_t zoom_name[] = L"ZoomPercent";
 constexpr wchar_t canvas_name[] = L"DarkCanvas";
+constexpr wchar_t theme_name[] = L"Theme";
 
 }  // namespace
 
@@ -34,6 +35,23 @@ bool Settings::dark_canvas() const noexcept
 void Settings::set_dark_canvas(bool dark) const noexcept
 {
     write(canvas_name, dark ? 1 : 0);
+}
+
+std::optional<ThemeChoice> Settings::theme() const noexcept
+{
+    if (key_.empty()) {
+        return std::nullopt;
+    }
+    switch (const auto stored = static_cast<ThemeChoice>(read(theme_name, 0)); stored) {
+    case ThemeChoice::light:
+    case ThemeChoice::dark: return stored;
+    default: return ThemeChoice::windows;
+    }
+}
+
+void Settings::set_theme(ThemeChoice choice) const noexcept
+{
+    write(theme_name, static_cast<DWORD>(choice));
 }
 
 DWORD Settings::read(const wchar_t* name, DWORD fallback) const noexcept

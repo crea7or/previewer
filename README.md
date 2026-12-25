@@ -33,8 +33,9 @@ Search and outline:
 - **Thumbnails** of SVG files and of the images below in folder windows.
 - **Properties of programs.** Version, processor, protection features, sections, and the functions that a
   program uses or offers. The program is only read, never started.
-- **Remembers.** The zoom of text and the background of pictures stay for the next file.
-- **Light, dark and contrast themes**, following the Windows settings.
+- **Remembers.** The theme, the zoom of text and the background of pictures stay for the next file.
+- **Light, dark and contrast themes**, following the Windows settings, or always light or dark if you choose so
+  in the right-click menu.
 
 ## Install
 
@@ -118,6 +119,7 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
 | `S` | Markdown, SVG, tables, JSON written on one line: switch between the formatted view and the source. Images, programs: show the bytes |
 | `O` | Markdown, code, programs: list the headings, classes and functions, to jump to them |
 | `B` | SVG, images: light or dark background |
+| `T` | Light or dark theme. To follow Windows again: right-click, Theme of Windows |
 
 ## Known limits
 

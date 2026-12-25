@@ -1,8 +1,10 @@
 #pragma once
 // What Previewer remembers from one file to the next.
 
+#include "core/theme.h"
 #include "core/win.h"
 
+#include <optional>
 #include <string>
 
 namespace previewer {
@@ -26,6 +28,10 @@ public:
     // Behind the transparent parts of pictures.
     [[nodiscard]] bool dark_canvas() const noexcept;
     void set_dark_canvas(bool dark) const noexcept;
+
+    // Nothing if this remembers nothing.
+    [[nodiscard]] std::optional<ThemeChoice> theme() const noexcept;
+    void set_theme(ThemeChoice choice) const noexcept;
 
 private:
     [[nodiscard]] DWORD read(const wchar_t* name, DWORD fallback) const noexcept;

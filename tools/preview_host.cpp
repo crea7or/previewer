@@ -33,7 +33,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr wchar_t usage[] =
     L"Usage: preview_host <file> [options]\n"
-    L"  --dark | --light   background the host asks for (default: system setting)\n"
+    L"  --dark | --light   theme, without the remembered settings (default: as in Explorer)\n"
     L"  --size WxH         window size in pixels (default 900x1000)\n"
     L"  --png <path>       save a picture and exit\n"
     L"  --pages N          scroll down N pages first\n"
@@ -480,8 +480,9 @@ int wmain(int count, wchar_t** values)
         ::fputws(L"Could not lower the integrity level.\n", stderr);
         return 1;
     }
-    if (!options->png.empty() || options->stress > 0) {
-        ::SetEnvironmentVariableW(Settings::off_variable, L"1");  // pictures do not depend on the user
+    if (!options->png.empty() || options->stress > 0 || options->background) {
+        // Pictures do not depend on the user, and a theme that was asked for comes before the remembered one.
+        ::SetEnvironmentVariableW(Settings::off_variable, L"1");
     }
     ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {

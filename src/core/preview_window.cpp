@@ -34,9 +34,13 @@ constexpr auto layout_slice = std::chrono::milliseconds{8};
 
 }  // namespace
 
-PreviewWindow::PreviewWindow(HWND parent, const RECT& bounds, std::shared_ptr<Graphics> graphics, const Theme& theme,
-                             Settings settings)
-    : graphics_{std::move(graphics)}, theme_{theme}, settings_{std::move(settings)}
+PreviewWindow::PreviewWindow(HWND parent, const RECT& bounds, std::shared_ptr<Graphics> graphics,
+                             std::optional<COLORREF> host_background, Settings settings)
+    : graphics_{std::move(graphics)},
+      host_background_{host_background},
+      settings_{std::move(settings)},
+      theme_choice_{settings_.theme().value_or(ThemeChoice::host)},
+      theme_{make_theme(host_background_, theme_choice_)}
 {
     WNDCLASSEXW window_class{};
     window_class.cbSize = sizeof(window_class);
@@ -55,6 +59,7 @@ PreviewWindow::PreviewWindow(HWND parent, const RECT& bounds, std::shared_ptr<Gr
     }
     surface_.dpi_scale = static_cast<float>(::GetDpiForWindow(window_)) / 96.0F;
     apply_window_theme();
+    ::SetTimer(window_, watch_timer, USER_TIMER_MINIMUM, nullptr);
     ::ShowScrollBar(window_, SB_BOTH, FALSE);
 }
 
@@ -70,6 +75,7 @@ void PreviewWindow::unregister_class() noexcept
     ::UnregisterClassW(class_name, module_handle());
     SearchBar::unregister_class();
     OutlinePanel::unregister_class();
+    ThemeWatcher::unregister_class();
 }
 
 void PreviewWindow::show(Preview preview)
@@ -131,8 +137,39 @@ void PreviewWindow::set_bounds(const RECT& bounds)
                    SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-void PreviewWindow::set_theme(const Theme& theme)
+void PreviewWindow::set_host_background(COLORREF color)
 {
+    host_background_ = color;
+    refresh_theme();
+}
+
+// Returns true, as the key is ours even if a contrast theme of Windows decides.
+bool PreviewWindow::choose_theme(ThemeChoice choice)
+{
+    if (!system_uses_high_contrast()) {
+        theme_choice_ = choice;
+        settings_.set_theme(choice);
+        refresh_theme();
+        ThemeWatcher::announce();  // for the previews of other Explorer windows
+    }
+    return true;
+}
+
+void PreviewWindow::reload_theme()
+{
+    theme_choice_ = settings_.theme().value_or(theme_choice_);
+    refresh_theme();
+}
+
+void PreviewWindow::refresh_theme()
+{
+    const Theme theme = make_theme(host_background_, theme_choice_);
+    const auto same = [](const D2D1_COLOR_F& a, const D2D1_COLOR_F& b) {
+        return a.r == b.r && a.g == b.g && a.b == b.b;
+    };
+    if (theme.dark == theme_.dark && std::ranges::equal(theme.colors, theme_.colors, same)) {
+        return;  // most changes of settings are not about colours
+    }
     theme_ = theme;
     apply_window_theme();
     if (search_bar_) {
@@ -513,6 +550,7 @@ LRESULT PreviewWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam
     case SearchBar::closed: close_search(); return 0;
     case OutlinePanel::chosen: go_to_entry(static_cast<std::size_t>(wparam)); return 0;
     case OutlinePanel::closed: close_outline(); return 0;
+    case ThemeWatcher::changed: reload_theme(); return 0;
     case is_loaded: return static_cast<LRESULT>(content());
     case WM_SETCURSOR:
         if (LOWORD(lparam) == HTCLIENT && on_set_cursor()) {
@@ -527,6 +565,12 @@ LRESULT PreviewWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam
     case WM_TIMER:
         if (wparam == layout_timer) {
             continue_layout();
+            return 0;
+        }
+        if (wparam == watch_timer) {
+            ::KillTimer(window_, watch_timer);
+            theme_watcher_.emplace(window_);
+            reload_theme();  // it may have changed in between
             return 0;
         }
         if (wparam == load_timer) {

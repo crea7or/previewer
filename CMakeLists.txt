@@ -76,6 +76,7 @@ add_library(previewer_core STATIC
     src/core/text_decode.cpp
     src/core/text_search.cpp
     src/core/theme.cpp
+    src/core/theme_watcher.cpp
     src/diagram/diagram.cpp
     src/diagram/diagram_text.cpp
     src/diagram/drawing.cpp

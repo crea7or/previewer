@@ -41,6 +41,7 @@ constexpr auto key_bindings = std::to_array<KeyBinding>({
     {L'S', false, Command::source},
     {L'O', false, Command::outline},
     {L'B', false, Command::canvas},
+    {L'T', false, Command::switch_theme},
 });
 
 struct MenuItem {
@@ -56,6 +57,9 @@ constexpr auto menu_items = std::to_array<MenuItem>({
     {Command::outline, L"&Outline\tO", 2},
     {Command::source, L"&Source\tS", 2},
     {Command::canvas, L"Dark &background\tB", 2},
+    {Command::windows_theme, L"Theme of &Windows", 3},
+    {Command::light_theme, L"&Light theme", 3},
+    {Command::dark_theme, L"&Dark theme", 3},
 });
 
 struct MenuDeleter {

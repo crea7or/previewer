@@ -10,6 +10,7 @@
 #include "core/settings.h"
 #include "core/text_search.h"
 #include "core/theme.h"
+#include "core/theme_watcher.h"
 #include "core/win.h"
 
 #include <cstddef>
@@ -26,8 +27,8 @@ enum class Content { nothing, picture, document, source, message };
 
 class PreviewWindow {
 public:
-    PreviewWindow(HWND parent, const RECT& bounds, std::shared_ptr<Graphics> graphics, const Theme& theme,
-                  Settings settings = {});
+    PreviewWindow(HWND parent, const RECT& bounds, std::shared_ptr<Graphics> graphics,
+                  std::optional<COLORREF> host_background, Settings settings = {});
     ~PreviewWindow();
     PreviewWindow(const PreviewWindow&) = delete;
     PreviewWindow& operator=(const PreviewWindow&) = delete;
@@ -49,7 +50,7 @@ public:
 
     void set_parent(HWND parent, const RECT& bounds);
     void set_bounds(const RECT& bounds);
-    void set_theme(const Theme& theme);
+    void set_host_background(COLORREF color);
     void focus() noexcept;
 
     // Offers a message before the host acts on it. Returns true if it is done with.
@@ -64,6 +65,8 @@ public:
 
     [[nodiscard]] float zoom() const noexcept { return page_.zoom(); }
 
+    [[nodiscard]] bool is_dark() const noexcept { return theme_.dark; }
+
     // As it would be copied, with Windows line breaks.
     [[nodiscard]] std::wstring selected_text() const { return page_.selected_text(); }
 
@@ -73,6 +76,7 @@ private:
     static constexpr UINT_PTR drag_timer = 2;
     static constexpr UINT_PTR poll_timer = 3;
     static constexpr UINT_PTR load_timer = 4;
+    static constexpr UINT_PTR watch_timer = 5;
 
     static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept;
     LRESULT handle_message(UINT message, WPARAM wparam, LPARAM lparam);
@@ -123,6 +127,10 @@ private:
 
     bool toggle_source();
     bool toggle_canvas();
+    bool choose_theme(ThemeChoice choice);
+    [[nodiscard]] CommandState theme_state(ThemeChoice choice) const;
+    void refresh_theme();
+    void reload_theme();
     [[nodiscard]] Page make_page(std::unique_ptr<DocumentView> view) const;
     void watch_view() noexcept;
     void load_if_ready();
@@ -145,9 +153,12 @@ private:
     void invalidate() const noexcept;
 
     std::shared_ptr<Graphics> graphics_;
-    Theme theme_;
+    std::optional<COLORREF> host_background_;
     Settings settings_;
+    ThemeChoice theme_choice_;
+    Theme theme_;
     HWND window_ = nullptr;
+    std::optional<ThemeWatcher> theme_watcher_;  // made after the first paint, as it takes some milliseconds
     SIZE window_size_{};
     Surface surface_;  // the window without the outline
     bool updating_scroll_bars_ = false;

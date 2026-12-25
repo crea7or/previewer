@@ -65,9 +65,18 @@ struct ContrastColors {
 // From 1 (the same) to 21 (black on white), as the accessibility guidelines of the web define it.
 [[nodiscard]] float contrast(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b) noexcept;
 
-// Follows the contrast theme of the system if there is one. Otherwise picks light or dark from the
-// host background if given, else from the system setting.
-[[nodiscard]] Theme make_theme(std::optional<COLORREF> host_background);
+enum class ThemeChoice : std::uint8_t {
+    windows,  // the setting for apps
+    light,
+    dark,
+    host,  // as the background of the host, or else as Windows: for tests and tools
+};
+
+[[nodiscard]] bool system_uses_high_contrast() noexcept;
+
+// A contrast theme of the system comes before every choice. The background of the host is used if it fits: Explorer
+// asks for white in dark mode too, so it does not tell which theme is wanted.
+[[nodiscard]] Theme make_theme(std::optional<COLORREF> host_background, ThemeChoice choice = ThemeChoice::host);
 
 [[nodiscard]] COLORREF to_colorref(const D2D1_COLOR_F& color) noexcept;
 

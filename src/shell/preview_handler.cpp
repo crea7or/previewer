@@ -88,7 +88,7 @@ void PreviewHandler::show_document()
         return preview;
     };
     window_.reset();
-    window_ = std::make_unique<PreviewWindow>(parent_, bounds_, graphics, make_theme(background_), Settings::of_user());
+    window_ = std::make_unique<PreviewWindow>(parent_, bounds_, graphics, background_, Settings::of_user());
     if (needs_fonts && !graphics->fonts_ready()) {
         window_->show_later(std::move(load));
     } else {
@@ -154,7 +154,7 @@ IFACEMETHODIMP PreviewHandler::SetBackgroundColor(COLORREF color) noexcept
     return guarded([&] {
         background_ = color;
         if (window_) {
-            window_->set_theme(make_theme(background_));
+            window_->set_host_background(color);
         }
     });
 }
@@ -166,7 +166,7 @@ IFACEMETHODIMP PreviewHandler::SetFont(const LOGFONTW*) noexcept
 
 IFACEMETHODIMP PreviewHandler::SetTextColor(COLORREF) noexcept
 {
-    return S_OK;  // follows from the background, see make_theme
+    return S_OK;  // follows from the background, see make_theme()
 }
 
 // --- IObjectWithSite -------------------------------------------------------

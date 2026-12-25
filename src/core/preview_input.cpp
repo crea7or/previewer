@@ -172,6 +172,10 @@ bool PreviewWindow::run(Command command)
     case Command::outline: return toggle_outline();
     case Command::source: return toggle_source();
     case Command::canvas: return toggle_canvas();
+    case Command::switch_theme: return choose_theme(theme_.dark ? ThemeChoice::light : ThemeChoice::dark);
+    case Command::windows_theme: return choose_theme(ThemeChoice::windows);
+    case Command::light_theme: return choose_theme(ThemeChoice::light);
+    case Command::dark_theme: return choose_theme(ThemeChoice::dark);
     case Command::zoom_in: set_zoom(page_.zoom() * zoom_step, origin); return true;
     case Command::zoom_out: set_zoom(page_.zoom() / zoom_step, origin); return true;
     case Command::zoom_reset: set_zoom(1.0F, origin); return true;
@@ -201,8 +205,16 @@ CommandState PreviewWindow::state_of(Command command) const
     case Command::outline: return {.available = page_.view()->has_outline(), .checked = outline_ != nullptr};
     case Command::source: return {.available = make_source_ || other_.view(), .checked = showing_source_};
     case Command::canvas: return {.available = page_.view()->has_canvas(), .checked = dark_canvas_};
+    case Command::windows_theme: return theme_state(ThemeChoice::windows);
+    case Command::light_theme: return theme_state(ThemeChoice::light);
+    case Command::dark_theme: return theme_state(ThemeChoice::dark);
     default: return {};
     }
+}
+
+CommandState PreviewWindow::theme_state(ThemeChoice choice) const
+{
+    return {.enabled = !system_uses_high_contrast(), .checked = theme_choice_ == choice};
 }
 
 // Closes one thing at a time.
