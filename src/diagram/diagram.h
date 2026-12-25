@@ -64,8 +64,15 @@ struct SequenceEvent {
     Side side = Side::over;
 };
 
-struct SequenceDiagram {
+// What can be around every kind of diagram.
+struct DiagramTexts {
+    std::wstring header;  // above the title
     std::wstring title;
+    std::vector<std::wstring> remarks;  // below the diagram: legend, caption, footer
+};
+
+struct SequenceDiagram {
+    DiagramTexts texts;
     std::vector<Participant> participants;
     std::vector<ParticipantBox> boxes;
     std::vector<SequenceEvent> events;
@@ -87,6 +94,10 @@ enum class NodeShape : std::uint8_t {
     subroutine,
     slanted,       // to the right
     slanted_back,  // to the left
+    trapezoid,
+    trapezoid_down,  // the longer side is above
+    document,
+    manual_input,
     component,
     actor,
     lollipop,  // an interface of a component
@@ -139,7 +150,7 @@ struct GraphEdge {
 enum class Direction : std::uint8_t { down, up, right, left };
 
 struct GraphDiagram {
-    std::wstring title;
+    DiagramTexts texts;
     Direction direction = Direction::down;
     std::vector<GraphNode> nodes;
     std::vector<GraphGroup> groups;
@@ -160,14 +171,26 @@ struct DiagramLimits {
     static constexpr std::size_t depth = 20;  // of groups inside of groups
     static constexpr std::size_t edges = 1'000;
     static constexpr std::size_t diagrams = 50;  // in one file
+    static constexpr std::size_t work = 8'000;  // for all diagrams of a file or document, see work_of()
+};
+
+// One of several diagrams in a file.
+struct DiagramBlock {
+    std::wstring source;
+    std::wstring problem;  // empty if it can be drawn
 };
 
 struct ParsedDiagrams {
-    std::vector<Diagram> diagrams;  // empty if the text cannot be drawn
+    std::vector<Diagram> diagrams;  // empty if the text, or a part of it, cannot be drawn
     std::wstring problem;           // then: why, for the user
+    std::vector<DiagramBlock> blocks;  // then: all of them, if some can be drawn
 };
 
 enum class DiagramLanguage : std::uint8_t { plantuml, mermaid };
+
+// How much there is to lay out and to draw: 20 to 60 microseconds for each unit. A short text can describe a lot,
+// as "A & B --> C & D" has four arrows.
+[[nodiscard]] std::size_t work_of(const Diagram& diagram) noexcept;
 
 [[nodiscard]] ParsedDiagrams parse_diagrams(DiagramLanguage language, std::wstring_view text);
 

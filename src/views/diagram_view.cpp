@@ -1,6 +1,7 @@
 // Shows the diagrams of a file, fitted to the width of the window.
 
 #include "views/diagram_picture.h"
+#include "views/markdown_document.h"
 #include "views/views.h"
 
 #include <algorithm>
@@ -10,7 +11,6 @@ namespace previewer {
 namespace {
 
 constexpr float page_margin = 20.0F;
-constexpr float least_scale = 0.6F;  // wider diagrams are scrolled, so that the text can be read
 
 class DiagramView final : public DocumentView {
 public:
@@ -25,7 +25,7 @@ public:
         width_ = width;
         shown_width_ = width;
         const float available = std::max(1.0F, width - 2.0F * page_margin);
-        scale_ = std::clamp(available / picture_->size().width, least_scale, 1.0F);
+        scale_ = std::clamp(available / picture_->size().width, DiagramPicture::least_scale, 1.0F);
         return y > static_cast<double>(page_margin)
                    ? (y - static_cast<double>(page_margin)) * static_cast<double>(scale_ / before) + static_cast<double>(page_margin)
                    : y;
@@ -72,9 +72,10 @@ public:
         const Drawing& drawing = picture_->drawing();
         std::vector<OutlineEntry> entries;
         for (std::size_t i = 0; has_outline() && i < drawing.starts.size(); ++i) {
-            const std::size_t first = drawing.starts[i];
-            const bool has_title = first < drawing.labels.size() && drawing.labels[first].style == LabelStyle::title;
-            std::wstring title = has_title ? drawing.labels[first].text.substr(0, longest) : L"Diagram " + std::to_wstring(i + 1);
+            std::wstring title = drawing.starts[i].title.substr(0, longest);
+            if (title.empty()) {
+                title = L"Diagram " + std::to_wstring(i + 1);
+            }
             std::ranges::replace(title, L'\n', L' ');
             entries.push_back(OutlineEntry{std::move(title), 0, ScrollTarget{i}});
         }
@@ -83,9 +84,10 @@ public:
 
     double resolve(ScrollTarget target) override
     {
-        const Drawing& drawing = picture_->drawing();
-        const bool is_known = target.place < drawing.starts.size() && drawing.starts[target.place] < drawing.labels.size();
-        return is_known ? static_cast<double>(drawing.labels[drawing.starts[target.place]].box.top * scale_) : 0.0;
+        const auto& starts = picture_->drawing().starts;
+        return target.place < starts.size() && target.place > 0
+                   ? static_cast<double>(page_margin + starts[target.place].top * scale_ - page_margin / 2.0F)
+                   : 0.0;
     }
 
 private:
@@ -102,24 +104,44 @@ private:
     std::optional<BrushSet> brushes_;
 };
 
-// The reason and the source, for diagrams that cannot be drawn.
-[[nodiscard]] std::unique_ptr<DocumentView> make_problem_view(DiagramLanguage language, const std::wstring& text,
-                                                              const std::wstring& problem, std::shared_ptr<Graphics> graphics)
+// A reason as Markdown. Its characters are only text.
+[[nodiscard]] std::wstring note_of(const std::wstring& problem)
 {
-    std::wstring page = L"> [!NOTE]\n> ";
+    std::wstring note = L"> [!NOTE]\n> ";
     for (const wchar_t ch : problem) {
         const bool is_mark = ch > L' ' && ch < 0x7F && !(ch >= L'0' && ch <= L'9') && !(ch >= L'A' && ch <= L'Z') &&
                              !(ch >= L'a' && ch <= L'z');
-        page += is_mark ? L"\\" : L"";
-        page += ch == L'\n' ? L' ' : ch;
+        note += is_mark ? L"\\" : L"";
+        note += ch == L'\n' ? L' ' : ch;
     }
-    std::size_t fence = 3;
+    return note + L"\n\n";
+}
+
+// A code block, whose text can have such marks itself.
+[[nodiscard]] std::wstring fenced(std::wstring_view text, std::wstring_view language)
+{
+    std::size_t length = 3;
     for (std::size_t i = 0, run = 0; i < text.size(); ++i) {
         run = text[i] == L'`' ? run + 1 : 0;
-        fence = std::max(fence, run + 1);
+        length = std::max(length, run + 1);
     }
-    page += L"\n\n" + std::wstring(fence, L'`') + (language == DiagramLanguage::plantuml ? L"plantuml\n" : L"mermaid\n") +
-            text.substr(0, text.find_last_not_of(L" \n") + 1) + L"\n" + std::wstring(fence, L'`') + L"\n";
+    const std::wstring fence(length, L'`');
+    return fence + std::wstring{language} + L"\n" + std::wstring{text.substr(0, text.find_last_not_of(L" \n") + 1)} + L"\n" + fence + L"\n\n";
+}
+
+// The reason and the source, for diagrams that cannot be drawn, between those that can.
+[[nodiscard]] std::unique_ptr<DocumentView> make_problem_view(DiagramLanguage language, const std::wstring& text,
+                                                              const ParsedDiagrams& parsed, std::shared_ptr<Graphics> graphics)
+{
+    const std::wstring name = language == DiagramLanguage::plantuml ? L"plantuml" : L"mermaid";
+    const std::wstring source_name = name + std::wstring{diagram_source_suffix};
+    std::wstring page;
+    for (const DiagramBlock& block : parsed.blocks) {
+        page += block.problem.empty() ? fenced(block.source, name) : note_of(block.problem) + fenced(block.source, source_name);
+    }
+    if (page.empty()) {
+        page = note_of(parsed.problem) + fenced(text, source_name);
+    }
     return make_markdown_view(std::move(page), std::move(graphics));
 }
 
@@ -137,7 +159,7 @@ std::unique_ptr<DocumentView> make_diagram_view(const std::wstring& text, Diagra
         }
         parsed.problem = L"The diagram is too large to be drawn.";
     }
-    return make_problem_view(language, text, parsed.problem, std::move(graphics));
+    return make_problem_view(language, text, parsed, std::move(graphics));
 }
 
 }  // namespace previewer

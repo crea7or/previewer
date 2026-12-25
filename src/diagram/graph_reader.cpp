@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <utility>
 
 namespace previewer::detail {
@@ -94,11 +95,15 @@ public:
         while (!lines_.done()) {
             const Line& line = lines_.take();
             const Direction direction = common_.direction;
-            if (!read_common(language_, line, lines_, common_)) {
+            const bool can_be_common = !is_mermaid() || !starts_with_word(line.text, L"title");  // a name there
+            if (!can_be_common || !read_common(language_, line, lines_, common_)) {
                 read(line);
             } else if (builder_.open_group() >= 0) {
                 common_.direction = direction;
             }
+        }
+        for (const Line& line : hidden_) {
+            hide(line);
         }
         choose_shapes();
         return builder_.finish(common_);
@@ -110,11 +115,12 @@ private:
 
     void read(const Line& line)
     {
-        std::wstring_view text = line.text;
-        while (is_mermaid() && text.ends_with(L';')) {
-            text = trimmed(text.substr(0, text.size() - 1));
+        const std::wstring_view text = line.text;
+        if (is_about_looks(text)) {
+            return;
         }
-        if (text.empty() || is_about_looks(text)) {
+        if (!is_mermaid() && (is_statement(text, L"hide") || is_statement(text, L"remove"))) {
+            hidden_.push_back(line);  // for all that follows too
             return;
         }
         if (text == L"}") {
@@ -137,14 +143,72 @@ private:
     [[nodiscard]] bool is_about_looks(std::wstring_view text) const noexcept
     {
         if (!is_mermaid()) {
-            return starts_with_word(text, L"remove") || starts_with_word(text, L"set");
+            return is_statement(text, L"set");
         }
         constexpr auto words = std::to_array<std::wstring_view>(
             {L"style", L"classDef", L"cssClass", L"click", L"link", L"callback", L"hide"});
-        if (std::ranges::any_of(words, [text](std::wstring_view word) { return starts_with_word(text, word); })) {
+        if (std::ranges::any_of(words, [text](std::wstring_view word) { return is_statement(text, word); })) {
             return true;
         }
-        return kind_ == GraphKind::states && starts_with_word(text, L"class");
+        return kind_ == GraphKind::states && is_statement(text, L"class");
+    }
+
+    // Or else a node has this name.
+    [[nodiscard]] static bool is_statement(std::wstring_view text, std::wstring_view word) noexcept
+    {
+        const auto rest = starts_with_word(text, word) ? trimmed(text.substr(word.size())) : std::wstring_view{};
+        return !rest.empty() && !rest.starts_with(L':') && !starts_with_arrow(rest);
+    }
+
+    // hide NAME, hide methods, hide NAME fields, remove @unlinked
+    void hide(const Line& line)
+    {
+        const std::wstring_view text = line.text;
+        const auto what = trimmed(text.substr(text.find(L' ')));
+        const auto last_space = what.rfind(L' ');
+        const auto last = last_space == std::wstring_view::npos ? what : what.substr(last_space + 1);
+        const auto before = last_space == std::wstring_view::npos ? std::wstring_view{} : trimmed(what.substr(0, last_space));
+        const auto is_last = [last](std::initializer_list<std::wstring_view> words) {
+            return std::ranges::any_of(words, [last](std::wstring_view word) { return equals_ignore_case(word, last); });
+        };
+        if (starts_with_word(what, L"empty") || is_last({L"circle", L"circles"})) {
+            return;  // they are not drawn anyway
+        }
+        if (is_last({L"stereotype", L"stereotypes"}) && before.empty()) {
+            for (GraphNode& node : builder_.nodes()) {
+                node.stereotype.clear();
+            }
+            return;
+        }
+        const bool hides_fields = is_last({L"members", L"fields", L"attributes"});
+        const bool hides_methods = is_last({L"members", L"methods"});
+        if (hides_fields || hides_methods) {
+            const auto name = unquoted(before);
+            bool is_found = false;
+            for (GraphNode& node : builder_.nodes()) {
+                if (name.empty() || node.name == name) {
+                    is_found = true;
+                    std::erase_if(node.rows, [&](const MemberRow& row) {
+                        const bool is_method = row.text.find(L'(') != std::wstring::npos;
+                        return row.is_separator ? hides_fields && hides_methods : is_method ? hides_methods : hides_fields;
+                    });
+                }
+            }
+            if (!is_found) {
+                fail_at(line);
+            }
+        } else if (what == L"@unlinked") {
+            builder_.remove_unlinked();
+        } else if (!builder_.remove(unquoted(what))) {
+            fail_at(line);
+        }
+    }
+
+    [[nodiscard]] static std::wstring_view unquoted(std::wstring_view name) noexcept
+    {
+        const bool is_quoted = name.size() > 2 && ((name.starts_with(L'"') && name.ends_with(L'"')) ||
+                                                   (name.starts_with(L'[') && name.ends_with(L']')));
+        return is_quoted ? name.substr(1, name.size() - 2) : name;
     }
 
     void learn(GraphKind kind) noexcept
@@ -189,13 +253,12 @@ private:
                 return text ? std::optional{Name{std::wstring{*text}, label(*text)}} : std::nullopt;
             }
         } else if (kind_ == GraphKind::unknown || kind_ == GraphKind::components) {
-            if (cursor.take(L"()")) {
-                auto name = take_name(cursor, is_target);
-                if (name) {
-                    name->shape = NodeShape::lollipop;
-                    name->kind = GraphKind::components;
-                }
-                return name;
+            if (cursor.take(L"()")) {  // () "Interface"
+                cursor.skip_space();
+                const auto quoted = cursor.take_quoted();
+                const std::wstring name{quoted ? *quoted : cursor.take_name()};
+                return name.empty() ? std::nullopt
+                                    : std::optional{Name{name, label(name), NodeShape::lollipop, GraphKind::components}};
             }
             if (auto name = between(L"[", L"]", NodeShape::component)) {
                 return name;
@@ -756,6 +819,7 @@ private:
     GraphKind kind_;
     CommonParts common_;
     GraphBuilder builder_;
+    std::vector<Line> hidden_;  // statements about what not to show
     int unnamed_ = 0;
     std::size_t rows_ = 0;
 };

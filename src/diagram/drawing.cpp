@@ -150,33 +150,81 @@ void fit(Drawing& drawing)
 
 }  // namespace detail
 
+namespace {
+
+// Header and title above a diagram, legend, caption and footer below it.
+void add_texts(Drawing& drawing, const DiagramTexts& texts, const MeasureText& measure)
+{
+    constexpr float space = 16.0F;
+    constexpr float line_space = 8.0F;
+    const float middle = drawing.size.width / 2.0F;
+    const float widest = std::max(drawing.size.width, 400.0F);
+    std::vector<DrawingLabel> above;
+    float top = -space;
+    const auto add = [&](std::vector<DrawingLabel>& labels, const std::wstring& text, LabelStyle style, ThemeColor color, bool goes_up) {
+        const DrawingSize size = measure(text, style, widest);
+        top -= goes_up ? size.height : 0.0F;
+        labels.push_back({.text = text, .box = {middle - size.width / 2.0F, top, middle + size.width / 2.0F, top + size.height},
+                          .style = style, .color = color});
+        top += goes_up ? -line_space : size.height + line_space;
+    };
+    if (!texts.title.empty()) {
+        add(above, texts.title, LabelStyle::title, ThemeColor::heading, true);
+    }
+    if (!texts.header.empty()) {
+        add(above, texts.header, LabelStyle::minor, ThemeColor::muted, true);
+    }
+    drawing.labels.insert(drawing.labels.begin(), above.begin(), above.end());
+    top = drawing.size.height + space;
+    for (const std::wstring& remark : texts.remarks) {
+        add(drawing.labels, remark, LabelStyle::normal, ThemeColor::muted, false);
+    }
+    detail::fit(drawing);
+}
+
+}  // namespace
+
+std::size_t work_of(const Drawing& drawing) noexcept
+{
+    constexpr std::size_t points_per_unit = 3;
+    std::size_t points = 0;
+    for (const DrawingShape& shape : drawing.shapes) {
+        points += shape.points.size();
+    }
+    return points / points_per_unit;
+}
+
+std::wstring text_of(const Drawing& drawing)
+{
+    std::wstring text;
+    for (const DrawingLabel& label : drawing.labels) {
+        text += &label == drawing.labels.data() ? L"" : L"\n";
+        text += label.text;
+    }
+    return text;
+}
+
 std::optional<Drawing> lay_out_diagrams(std::span<const Diagram> diagrams, const MeasureText& measure)
 {
     constexpr float space = 48.0F;
-    constexpr float title_space = 16.0F;
     std::vector<Drawing> drawings;
     Drawing page;
     try {
         for (const Diagram& diagram : diagrams) {
-            Drawing drawing = std::visit([&measure](const auto& kind) { return detail::lay_out(kind, measure); }, diagram);
-            const std::wstring& title = std::visit([](const auto& kind) -> const std::wstring& { return kind.title; }, diagram);
-            if (!title.empty()) {
-                const DrawingSize size = measure(title, LabelStyle::title, std::max(drawing.size.width, 400.0F));
-                const float left = (drawing.size.width - size.width) / 2.0F;
-                drawing.labels.insert(drawing.labels.begin(),
-                                      {.text = title, .box = {left, -title_space - size.height, left + size.width, -title_space},
-                                       .style = LabelStyle::title, .color = ThemeColor::heading});
-                detail::fit(drawing);
-            }
-            page.size.width = std::max(page.size.width, drawing.size.width);
-            drawings.push_back(std::move(drawing));
+            std::visit([&](const auto& kind) {
+                Drawing& drawing = drawings.emplace_back(detail::lay_out(kind, measure));
+                add_texts(drawing, kind.texts, measure);
+                page.starts.push_back({.title = kind.texts.title});
+                page.size.width = std::max(page.size.width, drawing.size.width);
+            }, diagram);
         }
     } catch (const detail::DiagramError&) {
         return std::nullopt;
     }
-    for (Drawing& drawing : drawings) {
-        const float top = page.size.height + (page.starts.empty() ? 0.0F : space);
-        page.starts.push_back(page.labels.size());
+    for (std::size_t i = 0; i < drawings.size(); ++i) {
+        Drawing& drawing = drawings[i];
+        const float top = page.size.height + (i == 0 ? 0.0F : space);
+        page.starts[i].top = top;
         detail::move(drawing, (page.size.width - drawing.size.width) / 2.0F, top);
         page.size.height = top + drawing.size.height;
         std::ranges::move(drawing.shapes, std::back_inserter(page.shapes));

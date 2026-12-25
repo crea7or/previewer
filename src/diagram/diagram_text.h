@@ -16,12 +16,14 @@ namespace previewer::detail {
 // The diagram cannot be drawn. Says why, for the user.
 class DiagramError final : public std::exception {
 public:
-    explicit DiagramError(std::wstring problem) : problem_{std::move(problem)} {}
+    explicit DiagramError(std::wstring problem, std::size_t line = 0) : problem_{std::move(problem)}, line_{line} {}
     [[nodiscard]] const std::wstring& problem() const noexcept { return problem_; }
+    [[nodiscard]] std::size_t line() const noexcept { return line_; }  // 0 if it is not about one
     [[nodiscard]] const char* what() const noexcept override { return "the diagram cannot be drawn"; }
 
 private:
     std::wstring problem_;
+    std::size_t line_;
 };
 
 struct Line {
@@ -34,6 +36,10 @@ struct Line {
 
 [[nodiscard]] std::wstring_view trimmed(std::wstring_view text) noexcept;
 [[nodiscard]] bool starts_with_word(std::wstring_view text, std::wstring_view word) noexcept;  // case does not matter
+
+// True for what is behind a name in a relation or message, such as "-->", "<|..", "->>B" or "\"1\" *-- C". A word that
+// also starts a statement is a name then.
+[[nodiscard]] bool starts_with_arrow(std::wstring_view text) noexcept;
 
 // A label as it is shown: with its line breaks, without formatting.
 [[nodiscard]] std::wstring label_text(DiagramLanguage language, std::wstring_view source);
@@ -85,7 +91,7 @@ private:
 
 // What all kinds of diagrams have.
 struct CommonParts {
-    std::wstring title;
+    DiagramTexts texts;
     Direction direction = Direction::down;
     bool repeats_participants = true;
 };

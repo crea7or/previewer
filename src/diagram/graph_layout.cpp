@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <numbers>
 
 namespace previewer::detail {
 namespace {
@@ -18,7 +19,10 @@ constexpr float row_padding = 10.0F;
 constexpr float separator_height = 9.0F;
 constexpr float group_padding = 16.0F;
 constexpr float self_loop = 24.0F;
+constexpr float loop_distance = 24.0F;
 constexpr float bar_length = 70.0F;
+constexpr float document_wave = 5.0F;  // height of the lower side
+constexpr float manual_slope = 10.0F;  // of the upper side
 
 class GraphLayout {
 public:
@@ -74,12 +78,13 @@ private:
         DrawingSize size;
         DrawingSize label;
         std::vector<DrawingSize> rows;
-        float loop = 0.0F;    // width of the arrows to itself
+        std::vector<std::size_t> loops;  // arrows to itself, one after the other where no other arrows are
         DrawingPoint middle;  // in its group, later in the drawing
     };
     struct PlacedGroup {
         DrawingSize size;
         DrawingSize title;
+        std::vector<std::size_t> loops;  // as those of nodes
         DrawingPoint origin;  // upper left corner, in the group around it, later in the drawing
     };
     // Where an edge from outside crosses the border of a group, on its way to or from an item inside.
@@ -152,7 +157,11 @@ private:
             break;
         case NodeShape::hexagon:
         case NodeShape::slanted:
-        case NodeShape::slanted_back: size.width += size.height * 0.8F; break;
+        case NodeShape::slanted_back:
+        case NodeShape::trapezoid:
+        case NodeShape::trapezoid_down: size.width += size.height * 0.8F; break;
+        case NodeShape::document: size.height += 2.0F * document_wave; break;
+        case NodeShape::manual_input: size.height += manual_slope; break;
         case NodeShape::cylinder: size.height += 2.0F * cylinder_lid; break;
         case NodeShape::subroutine: size.width += 12.0F; break;
         case NodeShape::component: size.width += 22.0F; break;
@@ -195,6 +204,43 @@ private:
         return {size.width + 8.0F, size.height + 4.0F};
     }
 
+    // Other arrows go from layer to layer, so loops are on the right side, or below if the layers go to the side.
+    // How much of that side a loop needs:
+    [[nodiscard]] float loop_length(std::size_t edge) const
+    {
+        const DrawingSize label = edge_label_size(diagram_.edges[edge]);
+        return std::max(loop_distance, (is_horizontal_ ? label.width : label.height) + 6.0F);
+    }
+    [[nodiscard]] float length_of_loops(const std::vector<std::size_t>& loops) const
+    {
+        float length = 0.0F;
+        for (const std::size_t edge : loops) {
+            length += loop_length(edge);
+        }
+        return length;
+    }
+    void grow_for_loops(DrawingSize& size, const std::vector<std::size_t>& loops) const
+    {
+        if (loops.size() > 1) {
+            float& side = is_horizontal_ ? size.width : size.height;
+            side = std::max(side, length_of_loops(loops));
+        }
+    }
+    // The room that loops need around a box of this size, on both sides.
+    [[nodiscard]] DrawingSize margin_for_loops(DrawingSize size, const std::vector<std::size_t>& loops) const
+    {
+        if (loops.empty()) {
+            return {};
+        }
+        float depth = 0.0F;
+        for (const std::size_t edge : loops) {
+            const DrawingSize label = edge_label_size(diagram_.edges[edge]);
+            depth = std::max(depth, self_loop + (is_horizontal_ ? label.height : label.width));
+        }
+        const float excess = std::max(0.0F, (length_of_loops(loops) - (is_horizontal_ ? size.width : size.height)) / 2.0F);
+        return is_horizontal_ ? DrawingSize{excess, depth} : DrawingSize{depth, excess};
+    }
+
     // --- levels ------------------------------------------------------------
 
     // An edge belongs to the innermost group that has both ends.
@@ -202,10 +248,7 @@ private:
     {
         const GraphEdge& edge = diagram_.edges[index];
         if (edge.from == edge.to) {
-            if (!edge.from.is_group) {
-                PlacedNode& target = node(edge.from.index);
-                target.loop = std::max(target.loop, self_loop + edge_label_size(edge).width);
-            }
+            (edge.from.is_group ? group(edge.from.index).loops : node(edge.from.index).loops).push_back(index);
             return;
         }
         std::vector<int> around;
@@ -297,16 +340,15 @@ private:
         Level& level = level_of(index);
         std::vector<LayerBox> boxes;
         for (const GraphEnd& item : level.items) {
-            LayerBox box;
-            if (item.is_group) {
-                box.size = group(item.index).size;
-            } else {
-                const PlacedNode& placed = node(item.index);
-                box.size = {placed.size.width + 2.0F * placed.loop, placed.size.height};
-                box.margin = {placed.loop, 0.0F};
-                box.outline = outline_of(diagram_.nodes[static_cast<std::size_t>(item.index)].shape);
+            DrawingSize& size = item.is_group ? group(item.index).size : node(item.index).size;
+            const auto& loops = item.is_group ? group(item.index).loops : node(item.index).loops;
+            grow_for_loops(size, loops);
+            if (!item.is_group && is_round(diagram_.nodes[static_cast<std::size_t>(item.index)].shape)) {
+                size.width = size.height = std::max(size.width, size.height);
             }
-            boxes.push_back(LayerBox{.size = turned(box.size), .outline = box.outline, .margin = turned(box.margin)});
+            const DrawingSize margin = margin_for_loops(size, loops);
+            const DrawingSize whole{size.width + 2.0F * margin.width, size.height + 2.0F * margin.height};
+            boxes.push_back(LayerBox{.size = turned(whole), .outline = outline_of(item), .margin = turned(margin)});
         }
         const Places places = places_of(level);
         std::vector<LayerEdge> edges;
@@ -370,6 +412,11 @@ private:
         }
     }
 
+    [[nodiscard]] static bool is_round(NodeShape shape) noexcept
+    {
+        return shape == NodeShape::circle || shape == NodeShape::double_circle;
+    }
+
     [[nodiscard]] static LayerBox::Outline outline_of(NodeShape shape) noexcept
     {
         switch (shape) {
@@ -381,6 +428,11 @@ private:
         case NodeShape::diamond: return LayerBox::Outline::diamond;
         default: return LayerBox::Outline::rectangle;
         }
+    }
+
+    [[nodiscard]] LayerBox::Outline outline_of(const GraphEnd& item) const
+    {
+        return item.is_group ? LayerBox::Outline::rectangle : outline_of(diagram_.nodes[static_cast<std::size_t>(item.index)].shape);
     }
 
     // The layers go down. For the other directions the axes are exchanged or mirrored.
@@ -449,6 +501,40 @@ private:
         return way;
     }
 
+    // Returns the route of an arrow from a node or group to itself, and sets the middle of its label.
+    [[nodiscard]] std::vector<DrawingPoint> route_loop(std::size_t index, DrawingPoint& label_middle)
+    {
+        const GraphEnd& item = diagram_.edges[index].from;
+        const DrawingBox box = box_of(item);
+        const auto& loops = item.is_group ? group(item.index).loops : node(item.index).loops;
+        const DrawingSize label = edge_label_size(diagram_.edges[index]);
+        const float middle = is_horizontal_ ? box.center().x : box.center().y;  // along the side with the loops
+        const float half = std::max((is_horizontal_ ? box.width() : box.height()) / 2.0F, 1.0F);
+        const float base = is_horizontal_ ? box.center().y : box.center().x;
+        const float depth = (is_horizontal_ ? box.height() : box.width()) / 2.0F;
+        float at = middle - length_of_loops(loops) / 2.0F;
+        for (std::size_t i = 0; loops[i] != index; ++i) {
+            at += loop_length(loops[i]);
+        }
+        at += loop_length(index) / 2.0F;
+        const auto point = [this](float along, float away) {
+            return is_horizontal_ ? DrawingPoint{along, away} : DrawingPoint{away, along};
+        };
+        const auto border = [&](float along) {
+            const float part = std::min(1.0F, std::abs(along - middle) / half);
+            switch (outline_of(item)) {
+            case LayerBox::Outline::ellipse: return point(along, base + depth * std::sqrt(1.0F - part * part));
+            case LayerBox::Outline::diamond: return point(along, base + depth * (1.0F - part));
+            case LayerBox::Outline::rectangle: break;
+            }
+            return point(along, base + depth);
+        };
+        const float step = std::min(8.0F, half / 2.0F);
+        const float far_side = base + depth + self_loop - 6.0F;
+        label_middle = point(at, far_side + (is_horizontal_ ? label.height : label.width) / 2.0F + 2.0F);
+        return {border(at - step), point(at - step, far_side), point(at + step, far_side), border(at + step)};
+    }
+
     void draw_edge(std::size_t index)
     {
         const GraphEdge& edge = diagram_.edges[index];
@@ -456,12 +542,7 @@ private:
         const DrawingSize label = edge_label_size(edge);
         DrawingPoint label_middle = labels_[index];
         if (edge.from == edge.to) {
-            const DrawingBox box = box_of(edge.from);
-            const float y = box.center().y;
-            const float step = std::min(8.0F, box.height() / 4.0F);
-            const float right = box.right + self_loop - 6.0F;
-            route = {{box.right, y - step}, {right, y - step}, {right, y + step}, {box.right, y + step}};
-            label_middle = {right + label.width / 2.0F + 2.0F, y};
+            route = route_loop(index, label_middle);
         } else {
             const DrawingPoint origin = content_origin(edge_levels_[index]);
             for (DrawingPoint& point : route) {
@@ -552,6 +633,31 @@ private:
         case NodeShape::slanted_back:
             shapes.push_back(polygon({{box.left, box.top}, {box.right - slant, box.top}, {box.right, box.bottom},
                                       {box.left + slant, box.bottom}}, fill, color));
+            break;
+        case NodeShape::trapezoid:
+            shapes.push_back(polygon({{box.left + slant, box.top}, {box.right - slant, box.top}, {box.right, box.bottom},
+                                      {box.left, box.bottom}}, fill, color));
+            break;
+        case NodeShape::trapezoid_down:
+            shapes.push_back(polygon({{box.left, box.top}, {box.right, box.top}, {box.right - slant, box.bottom},
+                                      {box.left + slant, box.bottom}}, fill, color));
+            break;
+        case NodeShape::document: {
+            std::vector<DrawingPoint> points{{box.left, box.top}, {box.right, box.top}};
+            constexpr int steps = 16;
+            for (int i = steps; i >= 0; --i) {
+                const float part = static_cast<float>(i) / static_cast<float>(steps);
+                points.push_back({box.left + box.width() * part,
+                                  box.bottom - document_wave + document_wave * std::sin(part * 2.0F * std::numbers::pi_v<float>)});
+            }
+            shapes.push_back(polygon(std::move(points), fill, color));
+            text_top -= document_wave;
+            break;
+        }
+        case NodeShape::manual_input:
+            shapes.push_back(polygon({{box.left, box.top + manual_slope}, {box.right, box.top}, {box.right, box.bottom},
+                                      {box.left, box.bottom}}, fill, color));
+            text_top += manual_slope / 2.0F;
             break;
         case NodeShape::cylinder:
             add_cylinder(shapes, box);

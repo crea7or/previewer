@@ -220,7 +220,7 @@ private:
         case MD_BLOCK_P: open_paragraph(); break;
         case MD_BLOCK_CODE:
             close_text();
-            code_language_ = language_from_fence(attribute_text(static_cast<const MD_BLOCK_CODE_DETAIL*>(detail)->lang));
+            read_code_language(attribute_text(static_cast<const MD_BLOCK_CODE_DETAIL*>(detail)->lang));
             raw_.clear();
             break;
         case MD_BLOCK_HTML:
@@ -468,39 +468,66 @@ private:
         push_indent(list_indent);
     }
 
-    // Returns false if it cannot be drawn, so that its source is shown.
-    bool add_diagram(Language language, std::wstring_view code)
+    void read_code_language(std::wstring_view name)
     {
-        auto diagrams =
-            parse_diagrams(language == Language::mermaid ? DiagramLanguage::mermaid : DiagramLanguage::plantuml, code).diagrams;
-        // The real sizes of the texts do not change if there is too much to draw.
-        const auto measure = [](std::wstring_view, LabelStyle, float) { return DrawingSize{10.0F, 10.0F}; };
-        if (diagrams.empty() || !lay_out_diagrams(diagrams, measure)) {
-            return false;
+        is_diagram_source_ = name.ends_with(diagram_source_suffix);
+        name.remove_suffix(is_diagram_source_ ? diagram_source_suffix.size() : 0);
+        code_language_ = language_from_fence(name);
+    }
+
+    // Returns why it cannot be drawn, or nothing if it is.
+    [[nodiscard]] std::wstring add_diagram(Language language, std::wstring_view code)
+    {
+        constexpr std::size_t attempt = 20;  // units of work, also for a diagram that is refused at once
+        if (diagram_work_ + attempt > DiagramLimits::work) {
+            return L"The document has too many diagrams to draw all of them.";
         }
+        diagram_work_ += attempt;
+        auto parsed = parse_diagrams(language == Language::mermaid ? DiagramLanguage::mermaid : DiagramLanguage::plantuml, code);
+        if (parsed.diagrams.empty()) {
+            return parsed.problem;
+        }
+        for (const Diagram& diagram : parsed.diagrams) {
+            diagram_work_ += work_of(diagram);
+        }
+        if (diagram_work_ > DiagramLimits::work) {
+            return L"The document has too many diagrams to draw all of them.";
+        }
+        // The real sizes of the texts change neither the labels nor whether there is too much to draw.
+        const auto measure = [](std::wstring_view, LabelStyle, float) { return DrawingSize{10.0F, 10.0F}; };
+        const auto drawing = lay_out_diagrams(parsed.diagrams, measure);
+        if (!drawing) {
+            return L"The diagram is too large to be drawn.";
+        }
+        diagram_work_ += work_of(*drawing);
         Block& block = add_block(BlockKind::diagram, 12.0F);
         block.diagram = static_cast<std::uint32_t>(document_.diagrams.size());
-        document_.diagrams.push_back(std::move(diagrams));
-        while (code.ends_with(L'\n')) {
-            code.remove_suffix(1);
-        }
-        block.cells.push_back(RichText{.text = std::wstring{code}});
-        return true;
+        document_.diagrams.push_back(std::move(parsed.diagrams));
+        block.cells.push_back(RichText{.text = text_of(*drawing)});
+        return {};
     }
 
     void add_code()
     {
         const Language language = code_language_;
         const std::wstring_view code{raw_};
-        if ((language == Language::plantuml || language == Language::mermaid) && add_diagram(language, code)) {
-            raw_.clear();
-            return;
+        float space = 12.0F;
+        if ((language == Language::plantuml || language == Language::mermaid) && !is_diagram_source_) {
+            const std::wstring problem = add_diagram(language, code);
+            if (problem.empty()) {
+                raw_.clear();
+                return;
+            }
+            Block& reason = add_block(BlockKind::paragraph, space);
+            reason.color = ThemeColor::muted;
+            reason.cells.push_back(RichText{.text = problem});
+            space = 4.0F;
         }
         LexState state;
         std::size_t position = 0;
         bool first = true;
         do {
-            Block& block = add_block(BlockKind::code, first ? 12.0F : 0.0F);
+            Block& block = add_block(BlockKind::code, first ? space : 0.0F);
             block.continues = !first;
             first = false;
             const std::size_t chunk = position;
@@ -628,6 +655,8 @@ private:
 
     std::wstring raw_;  // code or HTML block being collected
     Language code_language_ = Language::plain;
+    bool is_diagram_source_ = false;
+    std::size_t diagram_work_ = 0;  // of all diagrams so far
 
     unsigned bold_ = 0;
     unsigned italic_ = 0;

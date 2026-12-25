@@ -96,7 +96,8 @@ Click in the preview first, so that it gets the keys. Right-click for a menu of 
   previewer the file's content, not its folder.
 - Diagrams: sequence, class, state, component and use case diagrams of PlantUML, and sequence diagrams, flowcharts,
   class and state diagrams of Mermaid. All others, and diagrams with a statement that is not known, are shown as
-  their source with the reason. Colours and styles are ignored, `!include` is never followed.
+  their source with the reason. Colours and styles are ignored, `!include` is never followed. If one document has
+  very many or very large diagrams, only the first ones are drawn.
 - SVG: the CSS `font:` shorthand, filters and scripts are not supported. Drawings that need more than
   5 seconds or 768 MB show their source. Text in a drawing cannot be selected; press `S` for the source.
 - DDS: the largest level of the first texture is shown. PSD: the finished picture that Photoshop saves with

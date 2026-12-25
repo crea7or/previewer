@@ -152,8 +152,177 @@ void test_diagram_views()
     CHECK(refused->text().find(L"gantt") != std::wstring_view::npos);
 
     const auto document = parse_markdown(L"```mermaid\ngraph TD\nA-->B\n```\n\n```mermaid\npie\n```\n");
-    REQUIRE(document.blocks.size() == 2);
-    CHECK(document.blocks[0].kind == BlockKind::diagram && document.blocks[1].kind == BlockKind::code);
+    REQUIRE(document.blocks.size() == 3);  // the reason is before the source
+    CHECK(document.blocks[0].kind == BlockKind::diagram && document.blocks[1].kind == BlockKind::paragraph &&
+          document.blocks[2].kind == BlockKind::code);
+    REQUIRE(document.blocks[1].cells.size() == 1);
+    CHECK(document.blocks[1].cells[0].text.find(L"pie") != std::wstring::npos);
+
+    // One that cannot be drawn does not hide the others.
+    const auto mixed = make_diagram_view(L"@startuml\nA -> B : seen\n@enduml\n@startmindmap\n* idea\n@endmindmap\n", plantuml, graphics);
+    REQUIRE(mixed != nullptr);
+    CHECK(mixed->text().find(L"seen") != std::wstring_view::npos && mixed->text().find(L"A -> B") == std::wstring_view::npos);
+    CHECK(mixed->text().find(L"* idea") != std::wstring_view::npos && mixed->text().find(L"mindmap") != std::wstring_view::npos);
+
+    // Outline: a diagram without labels, and one without a title.
+    const auto starts = make_diagram_view(L"@startuml\nstate s <<start>>\nstate e <<end>>\ns --> e\n@enduml\n"
+                                          L"@startuml\ntitle Final\nclass Z\n@enduml\n", plantuml, graphics);
+    REQUIRE(starts != nullptr);
+    static_cast<void>(starts->layout(500.0F, 400.0F, 0.0));
+    const auto entries = starts->outline();
+    REQUIRE(entries.size() == 2);
+    CHECK(entries[0].title == L"Diagram 1" && entries[1].title == L"Final");
+    CHECK(starts->resolve(ScrollTarget{0}) < starts->resolve(ScrollTarget{1}));
+}
+
+// Diagrams between the texts of a Markdown document.
+void test_diagrams_in_markdown()
+{
+    const auto graphics = Graphics::shared();
+    std::wstring wide = L"text\n\n```mermaid\nflowchart LR\n";
+    for (int i = 0; i < 30; ++i) {
+        wide += L"hidden" + std::to_wstring(i) + L"[Step " + std::to_wstring(i) + L"] --> hidden" + std::to_wstring(i + 1) + L"\n";
+    }
+    wide += L"hidden30[Last]\n```\n\nbehind\n";
+    const auto view = make_markdown_view(wide, graphics);
+    REQUIRE(view != nullptr);
+    static_cast<void>(view->layout(600.0F, 400.0F, 0.0));
+    static_cast<void>(view->lay_out_at(0.0, 400.0F));
+    CHECK(view->size().width > 1000.0);  // scrolled, not made too small to read
+    CHECK(view->text().find(L"hidden") == std::wstring_view::npos);  // only what can be seen is found
+    const auto last = view->text().find(L"Last");
+    const auto first = view->text().find(L"Step 0");
+    REQUIRE(last != std::wstring_view::npos && first != std::wstring_view::npos);
+    const DocumentRect place = view->locate(last);
+    CHECK(place.x > view->locate(first).x + 1000.0 && place.width < 50.0F);
+    CHECK(view->position_at(place.x + 1.0, place.y + 3.0) == last);
+
+    // Zooming in makes the page smaller, but not the diagram.
+    static_cast<void>(view->layout(300.0F, 200.0F, 0.0));
+    static_cast<void>(view->lay_out_at(0.0, 200.0F));
+    CHECK(std::abs(view->locate(last).x - place.x) < 1.0);
+
+    // Short texts that describe a lot: only some are drawn, for the others the reason is shown.
+    std::wstring nodes;
+    std::wstring others;
+    for (int i = 0; i < 30; ++i) {
+        nodes += (i == 0 ? L"a" : L" & a") + std::to_wstring(i);
+        others += (i == 0 ? L"b" : L" & b") + std::to_wstring(i);
+    }
+    std::wstring heavy;
+    for (int i = 0; i < 100; ++i) {
+        heavy += L"```mermaid\ngraph TD\n" + nodes + L" --> " + others + L"\n```\n\n";
+    }
+    const auto document = parse_markdown(heavy);
+    const auto drawn = std::ranges::count(document.blocks, BlockKind::diagram, &Block::kind);
+    CHECK(drawn >= 1 && drawn < 10);
+    CHECK(std::ranges::count(document.blocks, BlockKind::paragraph, &Block::kind) == 100 - drawn);
+}
+
+void test_statements()
+{
+    using Kind = SequenceEvent::Kind;
+    // Several in a line. The semicolon of a character reference does not end one.
+    const auto messages = sequence(mermaid, L"sequenceDiagram\nA->>B: request;B-->>A: reply\nA->>B: hash #35;\nA->>B: #59; x;\n");
+    REQUIRE(messages.events.size() == 4);
+    CHECK(messages.events[0].text == L"request" && messages.events[1].text == L"reply");
+    CHECK(messages.events[2].text == L"hash #" && messages.events[3].text == L"; x");
+    const auto styled = graph(mermaid, L"flowchart LR\nA --> B;style A fill:#ff0000;B --> C\nclassDef k fill:#abc;C --> D[\"x;y\"];D --> E[a;b]\n");
+    REQUIRE(styled.nodes.size() == 5 && styled.edges.size() == 4);
+    CHECK(styled.nodes[3].label == L"x;y" && styled.nodes[4].label == L"a;b");
+
+    // Words that start a statement can be names too.
+    const auto states = graph(mermaid, L"stateDiagram-v2\n[*] --> link\nlink --> Ready\nstyle --> click\nhide : Hidden\n");
+    CHECK(states.nodes.size() == 6 && states.edges.size() == 3);
+    CHECK(graph(mermaid, L"flowchart LR\nclick --> B\ntitle --> B\nstyle --> click\n").edges.size() == 3);
+    CHECK(sequence(mermaid, L"sequenceDiagram\nlink->>B: x\ntitle->>link: y\n").events.size() == 2);
+
+    // A note says nothing about the kind of a diagram.
+    const auto noted = sequence(plantuml, L"@startuml\nparticipant C\nC -> S : send\nnote over S\nclass Account\nend note\nS --> C : ok\n@enduml");
+    CHECK(noted.events.size() == 3 && noted.events[1].text == L"class Account");
+    CHECK(sequence(plantuml, L"@startuml\nA -> B\nlegend\nclass X\nendlegend\n@enduml").texts.remarks.size() == 1);
+
+    // Texts around a diagram.
+    const auto texts = sequence(plantuml, L"@startuml\nheader Draft\ntitle Plan\nA -> B\nlegend right\nBeta only\nendlegend\ncaption Needs approval\n"
+                                          L"footer Page\n@enduml").texts;
+    CHECK(texts.header == L"Draft" && texts.title == L"Plan");
+    CHECK((texts.remarks == std::vector<std::wstring>{L"Beta only", L"Needs approval", L"Page"}));
+
+    // A diagram that is not complete.
+    CHECK(parse_diagrams(plantuml, L"@startuml\nA -> B\n/' open\nB -> A\n@enduml").problem.find(L"line 3") != std::wstring::npos);
+    CHECK(is_refused(plantuml, L"@startuml\nA -> B\n"));
+    CHECK(is_refused(plantuml, L"@startuml\nA -> B\n@endmindmap"));
+    CHECK(is_refused(plantuml, L"@startuml\nA -> B\n@startuml\nA -> B\n@enduml"));
+    CHECK(is_refused(plantuml, L"A -> B\n@enduml"));
+    CHECK(sequence(plantuml, L"A -> B\n/' a\nb '/\nB -> A\n").events.size() == 2);
+    const auto mixed = parse_diagrams(plantuml, L"@startuml\nA -> B\n@enduml\n@startgantt\nx\n@endgantt\n");
+    REQUIRE(mixed.blocks.size() == 2);
+    CHECK(mixed.blocks[0].problem.empty() && mixed.blocks[1].problem.find(L"gantt") != std::wstring::npos);
+    CHECK(mixed.blocks[1].source == L"@startgantt\nx\n@endgantt");
+
+    // Labels
+    CHECK(graph(mermaid, L"flowchart LR\nA[\"#128640; #55296; #1114112;\"]\n").nodes[0].label == L"\xD83D\xDE80 \xFFFD \xFFFD");
+    const std::wstring filled = L"flowchart LR\nA[\"" + std::wstring(1999, L'x');  // up to the longest label
+    CHECK(graph(mermaid, filled + L"\xD83D\xDE80yy\"]\n").nodes[0].label.find(L'\xD83D') == std::wstring::npos);
+    const auto whole = graph(mermaid, filled + L"#128640;yy\"]\n").nodes[0].label;
+    CHECK(whole.find(L"\xD83D\xDE80") == 1999 && whole.size() < 2010);
+    const auto shapes = graph(mermaid, L"flowchart LR\nA[/a\\] --> B[\\b/] --> C[/c/] --> D((d)) --> E[e (f)]\n");
+    REQUIRE(shapes.nodes.size() == 5);
+    CHECK(shapes.nodes[0].shape == NodeShape::trapezoid && shapes.nodes[0].label == L"a");
+    CHECK(shapes.nodes[1].shape == NodeShape::trapezoid_down && shapes.nodes[2].shape == NodeShape::slanted);
+    CHECK(shapes.nodes[4].label == L"e (f)");
+    CHECK(graph(mermaid, L"flowchart LR\nA@{ shape: doc, label: \"C\" }\n").nodes[0].shape == NodeShape::document);
+    CHECK(is_refused(mermaid, L"flowchart LR\nA@{ shape: nonsense }\n"));
+
+    // Hidden parts. The statement is also about what follows.
+    const auto hidden = graph(plantuml, L"@startuml\nhide methods\nclass A {\n +id : int\n +reset()\n}\nclass Old\nA --> Old : sends\nremove Old\n@enduml");
+    REQUIRE(hidden.nodes.size() == 1);
+    CHECK(hidden.edges.empty() && std::ranges::none_of(hidden.nodes[0].rows, [](const MemberRow& row) { return row.text.find(L"reset") != std::wstring::npos; }));
+    CHECK(std::ranges::any_of(hidden.nodes[0].rows, [](const MemberRow& row) { return row.text == L"+id : int"; }));
+    CHECK(is_refused(plantuml, L"@startuml\nclass A\nhide Unknown\n@enduml"));
+    CHECK(is_refused(plantuml, L"@startuml\nclass A\nshow methods\n@enduml"));
+    CHECK(!sequence(plantuml, L"@startuml\nA -> B\nhide footbox\n@enduml").repeats_participants);
+
+    // Limits
+    CHECK(is_refused(plantuml, L"@startuml\nclass A\n" + std::wstring(1000, L'(') + L"() B\n@enduml"));
+    std::wstring prefixes;
+    for (int i = 0; i < 100'000; ++i) {
+        prefixes += L"()";
+    }
+    CHECK(is_refused(plantuml, L"@startuml\nclass B\n" + prefixes + L" A\n@enduml"));
+    std::wstring destroyed = L"sequenceDiagram\nparticipant A\n";
+    for (int i = 0; i < 4'000; ++i) {
+        destroyed += L"destroy A\n";
+    }
+    const auto once = sequence(mermaid, destroyed + L"B->>A: end\n");
+    CHECK(std::ranges::count(once.events, Kind::destroy, &SequenceEvent::kind) == 1);
+    CHECK(is_refused(mermaid, destroyed));
+    std::wstring numbered = L"@startuml\nautonumber 999999 999999\n";
+    for (int i = 0; i < 2'900; ++i) {
+        numbered += L"A -> B\n";
+    }
+    CHECK(sequence(plantuml, numbered + L"@enduml").events.size() == 2'900);
+}
+
+// Arrows from a node or a group to itself.
+void test_loops()
+{
+    for (const std::wstring_view direction : {L"LR", L"TD", L"RL", L"BT"}) {
+        const auto parsed = parse_diagrams(mermaid, L"flowchart " + std::wstring{direction} +
+                                                        L"\nA -->|retry| A\nA -->|abort it| A\nA -->|go| B\nsubgraph g\nE --> F\nend\n"
+                                                        L"g -->|all| g\ng -->|again| g\nB --> g\n");
+        REQUIRE(parsed.diagrams.size() == 1);
+        const auto drawing = lay_out_diagrams(parsed.diagrams, fake_size);
+        REQUIRE(drawing.has_value());
+        CHECK(drawing->labels.size() == 10);
+        for (const DrawingLabel& one : drawing->labels) {
+            for (const DrawingLabel& other : drawing->labels) {
+                const bool is_apart = one.box.right <= other.box.left || other.box.right <= one.box.left ||
+                                      one.box.bottom <= other.box.top || other.box.bottom <= one.box.top;
+                CHECK(&one == &other || is_apart);
+            }
+        }
+    }
 }
 
 void test_large_diagrams()
@@ -205,6 +374,7 @@ void test_random_diagrams()
         L"\nactivate A\n", L"\ndeactivate A\n", L"\ndestroy B\n", L"\ncreate C\n", L"\nreturn\n", L"\nbox b\n", L"\nend box\n", L"\nautonumber 5\n",
         L"\ntitle t\n", L"\n== x ==\n", L"\n...\n", L"\nref over A : r\n", L"((c))", L"{{h}}", L"[/s/]", L"[(d)]", L"@{shape: diam}", L" & ", L":::k", L";",
         L" as ", L"<<choice>>", L"~T~", L"\nparticipant ", L"\ncomponent ", L"\nstate ", L"\nclass ", L" extends ", L"\xD83D", L"\\", L"#", L"%%",
+        L"\nhide ", L"\nremove ", L"\nhide methods\n", L"\nremove @unlinked\n", L"\nlegend\n", L"\nendlegend\n", L"\nheader h\n", L"\ncaption c\n", L"()",
         L"/'", L"'/", L"\n@enduml\n@startuml\n",
     });
     constexpr auto starts = std::to_array<std::wstring_view>({L"graph TD\n", L"flowchart RL\n", L"sequenceDiagram\n", L"classDiagram\n",
@@ -223,6 +393,7 @@ void test_random_diagrams()
         for (auto length = random() % 12; length > 0; --length) {
             text += round % 2 == 0 ? pieces[random() % pieces.size()] : statements[random() % statements.size()];
         }
+        text += start < 5 ? L"" : L"\n@enduml\n";
         const ParsedDiagrams parsed = parse_diagrams(start < 5 ? mermaid : plantuml, text);
         CHECK(parsed.diagrams.empty() != parsed.problem.empty());
         const auto drawing = lay_out_diagrams(parsed.diagrams, fake_size);
@@ -251,7 +422,10 @@ void run_diagram_tests()
     test_sequences();
     test_graphs();
     test_layers();
+    test_statements();
+    test_loops();
     test_diagram_views();
+    test_diagrams_in_markdown();
     test_large_diagrams();
     test_random_diagrams();
 }

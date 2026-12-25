@@ -66,9 +66,6 @@ public:
             if (!read_common(language_, line, lines_, common_)) {
                 read(line);
             }
-            if (diagram_.events.size() > DiagramLimits::events || diagram_.participants.size() > DiagramLimits::participants) {
-                fail_too_large();
-            }
         }
         if (!groups_.empty()) {
             throw DiagramError{L"A group has no end."};
@@ -79,10 +76,11 @@ public:
         if (diagram_.participants.empty()) {
             throw DiagramError{L"The diagram has no participants."};
         }
-        for (const int index : ending_) {
-            end_activation(index, Kind::destroy);
+        if (!ending_.empty()) {
+            throw DiagramError{L"No message ends \x201C" + diagram_.participants[static_cast<std::size_t>(ending_.front())].name.substr(0, 40) +
+                               L"\x201D, which is destroyed."};
         }
-        diagram_.title = std::move(common_.title);
+        diagram_.texts = std::move(common_.texts);
         diagram_.repeats_participants = common_.repeats_participants;
         return std::move(diagram_);
     }
@@ -93,13 +91,7 @@ private:
 
     void read(const Line& line)
     {
-        std::wstring_view text = line.text;
-        while (is_mermaid() && text.ends_with(L';')) {
-            text = trimmed(text.substr(0, text.size() - 1));
-        }
-        if (text.empty()) {
-            return;
-        }
+        const std::wstring_view text = line.text;
         Cursor cursor{text};
         const bool is_done = read_participant(cursor, line) || read_group(cursor, line) || read_lifeline(cursor, line) ||
                              read_note(cursor, line) || read_box(cursor) || read_separator(cursor) || read_number(cursor, line);
@@ -123,6 +115,9 @@ private:
         }
         const auto [found, is_new] = indexes_.try_emplace(key, static_cast<int>(diagram_.participants.size()));
         if (is_new) {
+            if (diagram_.participants.size() >= DiagramLimits::participants) {
+                fail_too_large();
+            }
             diagram_.participants.push_back(Participant{.name = key, .label = label(key)});
         }
         return found->second;
@@ -343,7 +338,9 @@ private:
                 if (word.kind == Kind::activate) {
                     activate(index);
                 } else if (word.kind == Kind::destroy && is_mermaid()) {
-                    ending_.push_back(index);  // the next message is its last one
+                    if (std::ranges::find(ending_, index) == ending_.end()) {
+                        ending_.push_back(index);  // the next message is its last one
+                    }
                 } else {
                     end_activation(index, word.kind);
                 }
@@ -352,7 +349,9 @@ private:
             cursor.move_to(start);
         }
         if (is_mermaid()) {
-            return starts_with_word(cursor.rest(), L"link") || starts_with_word(cursor.rest(), L"links");
+            const bool is_link = (cursor.take_word(L"links") || cursor.take_word(L"link")) && !is_message(cursor);
+            cursor.move_to(is_link ? cursor.position() : start);
+            return is_link;
         }
         if (cursor.take_word(L"autoactivate")) {
             is_automatic_ = cursor.take_word(L"on");
@@ -655,7 +654,13 @@ private:
 
     // --- events ------------------------------------------------------------
 
-    void add(SequenceEvent event) { diagram_.events.push_back(std::move(event)); }
+    void add(SequenceEvent event)
+    {
+        if (diagram_.events.size() >= DiagramLimits::events) {
+            fail_too_large();
+        }
+        diagram_.events.push_back(std::move(event));
+    }
 
     void add_message(SequenceEvent event)
     {
@@ -700,7 +705,7 @@ private:
     std::optional<std::size_t> last_message_;  // index of the event
     int caller_ = left_edge;
     int called_ = left_edge;
-    int number_ = 1;
+    std::int64_t number_ = 1;  // cannot overflow: at most 3,000 steps of 6 digits
     int step_ = 1;
     bool is_numbered_ = false;
     bool is_automatic_ = false;

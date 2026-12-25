@@ -11,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace previewer {
@@ -66,7 +67,7 @@ struct Block {
     ThemeColor color = ThemeColor::text;
     ListMarker marker;
     std::vector<QuoteBar> quotes;
-    std::vector<RichText> cells;  // one entry, except for table rows; the caption of an image, the source of a diagram
+    std::vector<RichText> cells;  // one entry, except for table rows; the caption of an image, the labels of a diagram
     std::vector<Token> tokens;    // code only
     std::uint32_t table = no_index;
     std::uint32_t image = no_index;
@@ -104,6 +105,9 @@ public:
 
     [[nodiscard]] const char* what() const noexcept override { return "too many blocks"; }
 };
+
+// Behind the language of a code block: a diagram that is shown as its source.
+inline constexpr std::wstring_view diagram_source_suffix = L"-source";
 
 // Throws MarkdownTooLarge.
 [[nodiscard]] MarkdownDocument parse_markdown(std::wstring_view text);

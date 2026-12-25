@@ -15,6 +15,8 @@ namespace previewer {
 
 class DiagramPicture {
 public:
+    static constexpr float least_scale = 0.6F;  // wider diagrams are scrolled, so that the text can be read
+
     // Returns null if there is too much to draw.
     [[nodiscard]] static std::shared_ptr<const DiagramPicture> make(std::span<const Diagram> diagrams, const Graphics& graphics);
 
@@ -29,9 +31,10 @@ public:
     [[nodiscard]] DrawingBox locate(std::size_t position) const;
 
     // `origin` is where the upper left corner gets in the target. What is outside of `area`, in the
-    // coordinates of the target, is left out.
+    // coordinates of the target, is left out. The highlights are for a text in which that of the picture starts
+    // at `text_start`.
     void paint(ID2D1RenderTarget& target, const BrushSet& brushes, D2D1_POINT_2F origin, float scale,
-               const D2D1_RECT_F& area, const Highlights& highlights) const;
+               const D2D1_RECT_F& area, const Highlights& highlights, std::size_t text_start = 0) const;
 
 private:
     struct Outline {

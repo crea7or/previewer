@@ -22,9 +22,9 @@ constexpr auto brackets = std::to_array<Brackets>({
     {L"[(", L")]", NodeShape::cylinder},
     {L"{{", L"}}", NodeShape::hexagon},
     {L"[/", L"/]", NodeShape::slanted},
-    {L"[/", L"\\]", NodeShape::hexagon},
+    {L"[/", L"\\]", NodeShape::trapezoid},
     {L"[\\", L"\\]", NodeShape::slanted_back},
-    {L"[\\", L"/]", NodeShape::hexagon},
+    {L"[\\", L"/]", NodeShape::trapezoid_down},
     {L"[", L"]", NodeShape::rectangle},
     {L"(", L")", NodeShape::rounded},
     {L"{", L"}", NodeShape::diamond},
@@ -36,12 +36,31 @@ struct ShapeName {
     NodeShape shape;
 };
 constexpr auto shape_names = std::to_array<ShapeName>({
-    {L"rect", NodeShape::rectangle}, {L"rounded", NodeShape::rounded}, {L"stadium", NodeShape::stadium},
-    {L"circle", NodeShape::circle}, {L"circ", NodeShape::circle}, {L"diam", NodeShape::diamond},
-    {L"diamond", NodeShape::diamond}, {L"decision", NodeShape::diamond}, {L"hex", NodeShape::hexagon},
-    {L"cyl", NodeShape::cylinder}, {L"db", NodeShape::cylinder}, {L"database", NodeShape::cylinder},
-    {L"subproc", NodeShape::subroutine}, {L"lean-r", NodeShape::slanted}, {L"lean-l", NodeShape::slanted_back},
-    {L"dbl-circ", NodeShape::double_circle},
+    {L"rect", NodeShape::rectangle}, {L"rectangle", NodeShape::rectangle}, {L"proc", NodeShape::rectangle},
+    {L"process", NodeShape::rectangle}, {L"text", NodeShape::rectangle}, {L"odd", NodeShape::rectangle},
+    {L"card", NodeShape::rectangle}, {L"notch-rect", NodeShape::rectangle}, {L"notched-rectangle", NodeShape::rectangle},
+    {L"rounded", NodeShape::rounded}, {L"event", NodeShape::rounded},
+    {L"stadium", NodeShape::stadium}, {L"pill", NodeShape::stadium}, {L"terminal", NodeShape::stadium},
+    {L"circ", NodeShape::circle}, {L"circle", NodeShape::circle},
+    {L"dbl-circ", NodeShape::double_circle}, {L"double-circle", NodeShape::double_circle},
+    {L"diam", NodeShape::diamond}, {L"diamond", NodeShape::diamond}, {L"decision", NodeShape::diamond},
+    {L"question", NodeShape::diamond},
+    {L"hex", NodeShape::hexagon}, {L"hexagon", NodeShape::hexagon}, {L"prepare", NodeShape::hexagon},
+    {L"cyl", NodeShape::cylinder}, {L"cylinder", NodeShape::cylinder}, {L"db", NodeShape::cylinder},
+    {L"database", NodeShape::cylinder},
+    {L"subproc", NodeShape::subroutine}, {L"subprocess", NodeShape::subroutine}, {L"subroutine", NodeShape::subroutine},
+    {L"fr-rect", NodeShape::subroutine}, {L"framed-rectangle", NodeShape::subroutine},
+    {L"lean-r", NodeShape::slanted}, {L"lean-right", NodeShape::slanted}, {L"in-out", NodeShape::slanted},
+    {L"lean-l", NodeShape::slanted_back}, {L"lean-left", NodeShape::slanted_back}, {L"out-in", NodeShape::slanted_back},
+    {L"trap-b", NodeShape::trapezoid}, {L"trapezoid", NodeShape::trapezoid}, {L"trapezoid-bottom", NodeShape::trapezoid},
+    {L"priority", NodeShape::trapezoid},
+    {L"trap-t", NodeShape::trapezoid_down}, {L"trapezoid-top", NodeShape::trapezoid_down}, {L"inv-trapezoid", NodeShape::trapezoid_down},
+    {L"manual", NodeShape::trapezoid_down},
+    {L"doc", NodeShape::document}, {L"document", NodeShape::document},
+    {L"sl-rect", NodeShape::manual_input}, {L"sloped-rectangle", NodeShape::manual_input}, {L"manual-input", NodeShape::manual_input},
+    {L"sm-circ", NodeShape::start}, {L"small-circle", NodeShape::start}, {L"start", NodeShape::start},
+    {L"fr-circ", NodeShape::end}, {L"framed-circle", NodeShape::end}, {L"stop", NodeShape::end},
+    {L"fork", NodeShape::bar}, {L"join", NodeShape::bar},
 });
 
 struct Link {
@@ -63,8 +82,11 @@ public:
         while (!lines_.done()) {
             Line line = lines_.take();
             // A quoted label can have several lines.
-            while (std::ranges::count(line.text, L'"') % 2 != 0 && !lines_.done()) {
-                line.text += L"\n" + lines_.take().text;
+            const auto has_open_quote = [](std::wstring_view text) { return std::ranges::count(text, L'"') % 2 != 0; };
+            for (bool is_open = has_open_quote(line.text); is_open && !lines_.done();) {
+                const std::wstring& next = lines_.take().text;
+                line.text += L"\n" + next;
+                is_open = is_open != has_open_quote(next);
             }
             read(line);
         }
@@ -81,7 +103,7 @@ private:
     {
         // Only for the whole diagram. Inside of a subgraph it is about looks.
         const Direction direction = common_.direction;
-        if (read_common(DiagramLanguage::mermaid, line, lines_, common_)) {
+        if (!starts_with_word(line.text, L"title") && read_common(DiagramLanguage::mermaid, line, lines_, common_)) {
             if (builder_.open_group() >= 0) {
                 common_.direction = direction;
             }
@@ -89,7 +111,8 @@ private:
         }
         constexpr auto ignored = std::to_array<std::wstring_view>({L"style", L"linkStyle", L"classDef", L"class", L"click"});
         if (std::ranges::any_of(ignored, [&line](std::wstring_view word) {
-                return line.text.starts_with(word) && line.text.size() > word.size() && line.text[word.size()] == L' ';
+                return line.text.starts_with(word) && line.text.size() > word.size() && line.text[word.size()] == L' ' &&
+                       !starts_with_arrow(std::wstring_view{line.text}.substr(word.size()));
             })) {
             return;
         }
@@ -212,6 +235,14 @@ private:
         return node;
     }
 
+    // The end that was found belongs to a later node, as for the first one in "A[/a\\] --> B[/b/]".
+    [[nodiscard]] static bool reaches_other_shape(std::wstring_view text, const Brackets& used) noexcept
+    {
+        const bool is_round = used.open.find(L'(') != std::wstring_view::npos;
+        const bool is_curly = used.open.find(L'{') != std::wstring_view::npos;
+        return text.find_first_of(is_round ? L"\"[]()" : is_curly ? L"\"[]{}" : L"\"[]") != std::wstring_view::npos;
+    }
+
     void read_shape(Cursor& cursor, int node, const Line& line)
     {
         const std::size_t start = cursor.position();
@@ -232,7 +263,7 @@ private:
                 cursor.move_to(inside);
             }
             const auto text = cursor.take_until(known.close);
-            if (text && text->find(L'"') == std::wstring_view::npos) {
+            if (text && !reaches_other_shape(*text, known)) {
                 finish_shape(node, known.shape, *text);
                 return;
             }
@@ -269,7 +300,10 @@ private:
                 builder_.at(node).label = label(value);
             } else if (trimmed(*key) == L"shape") {
                 const auto shape = std::ranges::find(shape_names, value, &ShapeName::name);
-                builder_.set_shape(node, shape == shape_names.end() ? NodeShape::rectangle : shape->shape);
+                if (shape == shape_names.end()) {
+                    fail_at(line);
+                }
+                builder_.set_shape(node, shape->shape);
             }
             cursor.skip_space();
             static_cast<void>(cursor.take(L","));

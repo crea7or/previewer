@@ -56,12 +56,23 @@ struct DrawingLabel {
     bool covers = false;  // hides the lines behind it
 };
 
+struct DrawingStart {
+    float top = 0.0F;
+    std::wstring title;  // can be empty
+};
+
 struct Drawing {
     DrawingSize size;
     std::vector<DrawingShape> shapes;  // from the back to the front
     std::vector<DrawingLabel> labels;  // in front of all shapes
-    std::vector<std::size_t> starts;   // of each diagram: its first label
+    std::vector<DrawingStart> starts;  // of each diagram
 };
+
+// What is only known when it is laid out: long arrows go through many layers. In the units of work_of() a diagram.
+[[nodiscard]] std::size_t work_of(const Drawing& drawing) noexcept;
+
+// All labels, on lines of their own.
+[[nodiscard]] std::wstring text_of(const Drawing& drawing);
 
 // The size of a text that has no more than this width.
 using MeasureText = std::function<DrawingSize(std::wstring_view text, LabelStyle style, float max_width)>;

@@ -59,7 +59,7 @@ go back is copied to memory, but only as far as a format reads, and its size is 
 | `Command` | `core/commands.h` | What the user can do. The keys and the menu come from the tables in `commands.cpp` |
 | `PreviewWindow` | `core/preview_window.h` | Turns messages into changes of the page, owns the device |
 | `Graphics` | `core/graphics.h` | Direct2D and DirectWrite, shared by all previews of the process |
-| `Diagram`, `Drawing` | `diagram/diagram.h`, `diagram/drawing.h` | What a diagram says, the same for both languages, and what is drawn where |
+| `Diagram`, `Drawing` | `diagram/diagram.h`, `diagram/drawing.h` | What a diagram says, the same for both languages, and what is drawn where. `work_of()` limits how much all diagrams of a document can be, as they are laid out on the user interface thread |
 | `PictureProcess` | `views/picture_process.h` | Runs the worker for one picture and enforces its limits |
 | `EmbeddedImages` | `views/embedded_images.h` | Has the images inside a document read, one worker after the other |
 

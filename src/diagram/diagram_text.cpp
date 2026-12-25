@@ -65,10 +65,15 @@ constexpr std::size_t longest_label = 2'000;
     if (std::ranges::all_of(name, is_digit)) {
         unsigned value = 0;
         for (const wchar_t digit : name) {
-            value = std::min(value * 10 + static_cast<unsigned>(digit - L'0'), 0x10000U);
+            value = std::min(value * 10 + static_cast<unsigned>(digit - L'0'), 0x110000U);
         }
-        const bool is_character = value >= 0x20 && value < 0xD800;
-        label += is_character ? static_cast<wchar_t>(value) : L'\xFFFD';
+        if (value >= 0x10000 && value < 0x110000) {
+            label += static_cast<wchar_t>(0xD7C0 + (value >> 10));
+            label += static_cast<wchar_t>(0xDC00 + (value & 0x3FF));
+        } else {
+            const bool is_character = value >= 0x20 && value < 0x10000 && (value < 0xD800 || value > 0xDFFF);
+            label += is_character ? static_cast<wchar_t>(value) : L'\xFFFD';
+        }
         cursor.advance(end + 1);
         return true;
     }
@@ -95,19 +100,34 @@ constexpr std::size_t longest_label = 2'000;
 
 constexpr auto plantuml_blocks = std::to_array<std::wstring_view>({L"header", L"footer", L"caption", L"legend", L"title"});
 
-[[nodiscard]] bool read_text_block(std::wstring_view word, const Line& line, LineReader& lines, CommonParts& parts)
+[[nodiscard]] bool read_text_block(std::wstring_view statement, std::wstring_view word, const Line& line, LineReader& lines, CommonParts& parts)
 {
-    const auto text = trimmed(std::wstring_view{line.text}.substr(word.size()));
+    auto text = trimmed(statement.substr(word.size()));
+    if (word == L"legend") {  // the block has the text, the statement only the place
+        while (!text.empty()) {
+            const auto place = text.substr(0, text.find(L' '));
+            constexpr auto places = std::to_array<std::wstring_view>({L"left", L"right", L"center", L"top", L"bottom"});
+            if (std::ranges::none_of(places, [place](std::wstring_view known) { return equals_ignore_case(known, place); })) {
+                fail_at(line);
+            }
+            text = trimmed(text.substr(place.size()));
+        }
+    }
     std::wstring block;
-    if (text.empty() || word == L"legend") {
+    if (text.empty()) {
         const std::wstring apart = L"end " + std::wstring{word};
         const std::wstring joined = L"end" + std::wstring{word};
         block = lines.take_block(line, std::array<std::wstring_view, 2>{apart, joined});
     } else {
         block = text;
     }
+    std::wstring label = label_text(DiagramLanguage::plantuml, block);
     if (word == L"title") {
-        parts.title = label_text(DiagramLanguage::plantuml, block);
+        parts.texts.title = std::move(label);
+    } else if (word == L"header") {
+        parts.texts.header = std::move(label);
+    } else if (!label.empty()) {
+        parts.texts.remarks.push_back(std::move(label));
     }
     return true;
 }
@@ -121,7 +141,7 @@ constexpr auto plantuml_blocks = std::to_array<std::wstring_view>({L"header", L"
         }
         const auto name = text.substr(0, text.find(L' '));
         throw DiagramError{L"Line " + std::to_wstring(line.number) + L" uses \x201C" + std::wstring{name.substr(0, 40)} +
-                           L"\x201D. Other files are not opened and macros are not supported."};
+                           L"\x201D. Other files are not opened and macros are not supported.", line.number};
     }
     if (starts_with_word(text, L"skinparam")) {
         if (text.ends_with(L'{')) {
@@ -151,20 +171,26 @@ constexpr auto plantuml_blocks = std::to_array<std::wstring_view>({L"header", L"
     // A participant can have such a name too.
     const auto space = text.find(L' ');
     const auto second = space == std::wstring_view::npos ? std::wstring_view{} : trimmed(text.substr(space));
-    if (second.starts_with(L"-") || second.starts_with(L"<") || second.starts_with(L":")) {
+    if (starts_with_arrow(second) || second.starts_with(L":")) {
         return false;
     }
+    const bool has_side = starts_with_word(text, L"left") || starts_with_word(text, L"right") || starts_with_word(text, L"center");
+    const auto statement = has_side && (starts_with_word(second, L"header") || starts_with_word(second, L"footer")) ? second : text;
     for (const std::wstring_view word : plantuml_blocks) {
-        if (starts_with_word(text, word)) {
-            return read_text_block(word, line, lines, parts);
+        if (starts_with_word(statement, word)) {
+            return read_text_block(statement, word, line, lines, parts);
         }
     }
-    if (starts_with_word(text, L"hide")) {
-        parts.repeats_participants = parts.repeats_participants && !equals_ignore_case(second, L"footbox");
+    if (starts_with_word(text, L"mainframe")) {
+        parts.texts.remarks.push_back(label_text(DiagramLanguage::plantuml, second));
         return true;
     }
-    constexpr auto ignored = std::to_array<std::wstring_view>(
-        {L"show", L"scale", L"allowmixing", L"allow_mixing", L"mainframe"});
+    // The readers know what else can be hidden.
+    if (equals_ignore_case(second, L"footbox") && (starts_with_word(text, L"hide") || starts_with_word(text, L"show"))) {
+        parts.repeats_participants = starts_with_word(text, L"show");
+        return true;
+    }
+    constexpr auto ignored = std::to_array<std::wstring_view>({L"scale", L"allowmixing", L"allow_mixing"});
     return std::ranges::any_of(ignored, [text](std::wstring_view word) { return starts_with_word(text, word); });
 }
 
@@ -182,10 +208,10 @@ constexpr auto plantuml_blocks = std::to_array<std::wstring_view>({L"header", L"
         auto title = trimmed(text.substr(5));
         if (title.starts_with(L':')) {
             title = trimmed(title.substr(1));
-        } else if (title.starts_with(L'-')) {
+        } else if (starts_with_arrow(title)) {
             return false;
         }
-        parts.title = label_text(DiagramLanguage::mermaid, title);
+        parts.texts.title = label_text(DiagramLanguage::mermaid, title);
         return true;
     }
     if (starts_with_word(text, L"direction")) {
@@ -205,7 +231,7 @@ void fail_at(const Line& line)
     std::wstring text = line.text.substr(0, longest);
     std::ranges::replace(text, L'\n', L' ');
     throw DiagramError{L"Line " + std::to_wstring(line.number) + L" is not supported: " + text +
-                       (line.text.size() > longest ? L"\x2026" : L"")};
+                       (line.text.size() > longest ? L"\x2026" : L""), line.number};
 }
 
 void fail_too_large() { throw DiagramError{L"The diagram is too large to be drawn."}; }
@@ -227,6 +253,29 @@ bool starts_with_word(std::wstring_view text, std::wstring_view word) noexcept
            (text.size() == word.size() || !is_name_part(text[word.size()]));
 }
 
+bool starts_with_arrow(std::wstring_view text) noexcept
+{
+    text = trimmed(text);
+    if (text.starts_with(L'"')) {
+        const auto end = text.find(L'"', 1);
+        return end != std::wstring_view::npos && !text.substr(end + 1).starts_with(L'"') && starts_with_arrow(text.substr(end + 1));
+    }
+    const std::size_t signs = std::min(text.find_first_not_of(L"<|*^#}+"), text.size());
+    const bool has_letter = signs == 0 && !text.empty() && (text[0] == L'o' || text[0] == L'x' || text[0] == L'0');
+    text.remove_prefix(std::min(has_letter ? 1 : signs, text.size()));
+    if (text.size() < 2) {
+        return false;
+    }
+    const wchar_t next = text[1];
+    switch (text[0]) {
+    case L'-': return next == L'-' || next == L'>' || next == L'[' || next == L'.' || (!has_letter && !is_blank(next));
+    case L'.': return next == L'.' || next == L'>';
+    case L'=': return next == L'=' || next == L'>';
+    case L'~': return next == L'~' || next == L'>';
+    default: return false;
+    }
+}
+
 std::wstring label_text(DiagramLanguage language, std::wstring_view source)
 {
     source = trimmed(source);
@@ -236,6 +285,9 @@ std::wstring label_text(DiagramLanguage language, std::wstring_view source)
     std::wstring label;
     for (Cursor cursor{source}; !cursor.done();) {
         if (label.size() >= longest_label) {
+            if (label.back() >= 0xD800 && label.back() <= 0xDBFF) {  // the first half of a character
+                label.pop_back();
+            }
             label += L'\x2026';
             break;
         }

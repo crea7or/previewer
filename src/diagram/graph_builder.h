@@ -28,13 +28,20 @@ public:
 
     void add_edge(GraphEdge edge);
 
+    // Hides a node with its edges and notes. Returns false if there is no such node.
+    [[nodiscard]] bool remove(std::wstring_view name);
+    void remove_unlinked();
+
     [[nodiscard]] GraphDiagram finish(const CommonParts& parts);
 
 private:
     static constexpr int only_braces = -2;
 
+    void remove_notes_of_removed();
+
     GraphDiagram diagram_;
     std::vector<bool> has_shape_;  // of nodes
+    std::vector<bool> is_removed_;  // too
     std::vector<int> open_;
     std::unordered_map<std::wstring, int> node_indexes_;
     std::unordered_map<std::wstring, int> group_indexes_;

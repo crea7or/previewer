@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <iterator>
+#include <map>
+#include <tuple>
 #include <utility>
 
 namespace previewer {
@@ -63,10 +66,18 @@ using Formats = std::array<ComPtr<IDWriteTextFormat>, fonts.size()>;
 std::shared_ptr<const DiagramPicture> DiagramPicture::make(std::span<const Diagram> diagrams, const Graphics& graphics)
 {
     const Formats formats = make_formats(graphics);
+    // The layout asks several times for the same text.
+    std::map<std::tuple<LabelStyle, float, std::wstring>, DrawingSize, std::less<>> known;
     const auto measure = [&](std::wstring_view text, LabelStyle style, float max_width) {
+        const auto place = known.lower_bound(std::tuple{style, max_width, text});
+        if (place != known.end() && place->first == std::tuple{style, max_width, text}) {
+            return place->second;
+        }
         const auto metrics = metrics_of(*graphics.make_layout(text, format_of(formats, style), max_width).Get());
         // Rounded up, or the text could wrap again at exactly its own width.
-        return DrawingSize{std::ceil(metrics.width) + 1.0F, std::ceil(metrics.height)};
+        const DrawingSize size{std::ceil(metrics.width) + 1.0F, std::ceil(metrics.height)};
+        known.emplace_hint(place, std::tuple{style, max_width, std::wstring{text}}, size);
+        return size;
     };
     auto drawing = lay_out_diagrams(diagrams, measure);
     return drawing ? std::make_shared<const DiagramPicture>(std::move(*drawing), graphics) : nullptr;
@@ -154,7 +165,7 @@ DrawingBox DiagramPicture::locate(std::size_t position) const
 }
 
 void DiagramPicture::paint(ID2D1RenderTarget& target, const BrushSet& brushes, D2D1_POINT_2F origin, float scale,
-                           const D2D1_RECT_F& area, const Highlights& highlights) const
+                           const D2D1_RECT_F& area, const Highlights& highlights, std::size_t text_start) const
 {
     D2D1_MATRIX_3X2_F before{};
     target.GetTransform(&before);
@@ -181,7 +192,8 @@ void DiagramPicture::paint(ID2D1RenderTarget& target, const BrushSet& brushes, D
                                  brushes[ThemeColor::background]);
         }
         const D2D1_POINT_2F place = D2D1::Point2F(label.box.left, label.box.top);
-        paint_highlights(target, brushes, highlights, *layouts_[i].Get(), TextRange{positions_[i], positions_[i] + label.text.size()}, place);
+        const std::size_t start = text_start + positions_[i];
+        paint_highlights(target, brushes, highlights, *layouts_[i].Get(), TextRange{start, start + label.text.size()}, place);
         target.DrawTextLayout(place, layouts_[i].Get(), brushes[label.color], D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
     target.SetTransform(before);

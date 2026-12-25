@@ -50,7 +50,7 @@ class MarkdownView final : public DocumentView {
 public:
     MarkdownView(MarkdownDocument document, std::shared_ptr<Graphics> graphics)
         : document_{std::move(document)}, graphics_{std::move(graphics)}, images_{document_.images},
-          bitmaps_(document_.images.size()), diagram_sizes_(document_.diagrams.size())
+          bitmaps_(document_.images.size()), diagrams_(document_.diagrams.size())
     {
         const std::wstring body = L"Segoe UI";
         body_format_ = graphics_->make_format(body, body_size, DWRITE_FONT_WEIGHT_NORMAL, 1.15F);
@@ -104,6 +104,7 @@ public:
             offset = (y - top_of(anchor)) / static_cast<double>(heights_[anchor]);
         }
         width_ = width;
+        diagram_right_ = 0.0F;
         visible_.clear();
         table_columns_.assign(document_.tables.size(), {});
         for (std::size_t i = 0; i < heights_.size(); ++i) {
@@ -125,7 +126,8 @@ public:
     [[nodiscard]] DocumentSize size() const noexcept override
     {
         const auto margin = static_cast<double>(page_margin);
-        return {0.0, margin + (heights_.empty() ? margin : bottom_of(heights_.size() - 1))};
+        // Only diagrams can be wider than the window.
+        return {diagram_right_ > width_ ? static_cast<double>(diagram_right_) : 0.0, margin + (heights_.empty() ? margin : bottom_of(heights_.size() - 1))};
     }
 
     double lay_out_at(double y, float height) override
@@ -196,12 +198,17 @@ public:
         if (!brushes_) {
             return;
         }
+        D2D1_MATRIX_3X2_F before{};
+        target.GetTransform(&before);
+        target.SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(-viewport.x), 0.0F) *
+                            *D2D1::Matrix3x2F::ReinterpretBaseType(&before));
         for (std::size_t i = 0; i < visible_.size(); ++i) {
             const std::size_t index = first_visible_ + i;
             const auto top = static_cast<float>(top_of(index) - viewport.y);
             paint_quotes(target, index, top);
             paint_block(target, index, visible_[i], top, viewport, highlights);
         }
+        target.SetTransform(before);
     }
 
     [[nodiscard]] std::optional<LinkTarget> link_at(double x, double y) const override
@@ -290,6 +297,12 @@ public:
         if (y < top_of(index) || document_.blocks[index].cells.empty()) {
             return pieces_[piece].start;
         }
+        if (document_.blocks[index].kind == BlockKind::diagram) {
+            const DiagramPicture& picture = diagram_of(document_.blocks[index]);
+            const float scale = diagram_scale(document_.blocks[index]);
+            const auto left = static_cast<double>(page_margin + indent_of(document_.blocks[index]));
+            return pieces_[piece].start + picture.position_at(static_cast<float>(x - left) / scale, static_cast<float>(y - top_of(index)) / scale);
+        }
         if (shows_picture(document_.blocks[index])) {
             const DocumentRect place = picture_place(index);
             const bool behind = x > place.x + static_cast<double>(place.width) / 2.0;
@@ -318,6 +331,13 @@ public:
         }
         const auto next = std::ranges::upper_bound(pieces_, position, {}, &Piece::start);
         const Piece& piece = *std::prev(next);  // the first piece starts at 0
+        if (document_.blocks[piece.block].kind == BlockKind::diagram) {
+            const Block& block = document_.blocks[piece.block];
+            const float scale = diagram_scale(block);
+            const DrawingBox box = diagram_of(block).locate(position - piece.start);
+            return {static_cast<double>(page_margin + indent_of(block) + box.left * scale),
+                    top_of(piece.block) + static_cast<double>(box.top * scale), box.width() * scale, box.height() * scale};
+        }
         if (shows_picture(document_.blocks[piece.block])) {
             return picture_place(piece.block);
         }
@@ -350,7 +370,6 @@ private:
     struct VisibleBlock {
         std::vector<CellLayout> cells;
         ComPtr<IDWriteTextLayout> marker;
-        std::shared_ptr<const DiagramPicture> diagram;
     };
     // A block that became higher or lower.
     struct Change {
@@ -373,19 +392,14 @@ private:
     // Or else its caption.
     [[nodiscard]] bool shows_picture(const Block& block) const noexcept
     {
-        return block.kind == BlockKind::diagram || (block.kind == BlockKind::image && !images_[block.image].empty());
-    }
-
-    [[nodiscard]] float picture_width(const Block& block) const noexcept
-    {
-        return block.kind == BlockKind::diagram ? diagram_sizes_[block.diagram].width : images_[block.image].size.width;
+        return block.kind == BlockKind::image && !images_[block.image].empty();
     }
 
     [[nodiscard]] DocumentRect picture_place(std::size_t index) const noexcept
     {
         const Block& block = document_.blocks[index];
         return {static_cast<double>(page_margin + indent_of(block)), top_of(index),
-                std::min(picture_width(block), text_width(block)), heights_[index]};
+                std::min(images_[block.image].size.width, text_width(block)), heights_[index]};
     }
 
     // --- measuring ---------------------------------------------------------
@@ -479,8 +493,10 @@ private:
         case BlockKind::rule: return 1.0F;
         case BlockKind::image: return image_height(block);
         case BlockKind::diagram: {
-            const DrawingSize size = make_diagram(block)->size();
-            return size.height * std::min(1.0F, text_width(block) / size.width);
+            const DrawingSize size = diagram_of(block).size();
+            const float scale = diagram_scale(block);
+            diagram_right_ = std::max(diagram_right_, page_margin * 2.0F + indent_of(block) + size.width * scale);
+            return size.height * scale;
         }
         case BlockKind::code: {
             const float padding = (block.continues ? 0.0F : code_padding) + (is_code_continued(index) ? 0.0F : code_padding);
@@ -597,15 +613,23 @@ private:
         return columns;
     }
 
-    // Only kept while it is in view.
-    [[nodiscard]] std::shared_ptr<const DiagramPicture> make_diagram(const Block& block)
+    // Made once, for every width and zoom. The parser limits how much all of them can be.
+    [[nodiscard]] const DiagramPicture& diagram_of(const Block& block)
     {
-        auto picture = DiagramPicture::make(document_.diagrams[block.diagram], *graphics_);
-        if (!picture) {  // the parser has left such diagrams out
-            check(E_UNEXPECTED);
+        auto& picture = diagrams_[block.diagram];
+        if (!picture) {
+            picture = DiagramPicture::make(document_.diagrams[block.diagram], *graphics_);
+            if (!picture) {  // the parser has left such diagrams out
+                check(E_UNEXPECTED);
+            }
         }
-        diagram_sizes_[block.diagram] = picture->size();
-        return picture;
+        return *picture;
+    }
+
+    // Wide ones are scrolled when their text would get too small.
+    [[nodiscard]] float diagram_scale(const Block& block)
+    {
+        return std::clamp(text_width(block) / diagram_of(block).size().width, DiagramPicture::least_scale, 1.0F);
     }
 
     [[nodiscard]] float image_height(const Block& block)
@@ -645,7 +669,7 @@ private:
         const float left = page_margin + indent_of(block);
         switch (block.kind) {
         case BlockKind::rule: break;
-        case BlockKind::diagram: visible.diagram = make_diagram(block); break;
+        case BlockKind::diagram: static_cast<void>(diagram_of(block)); break;
         case BlockKind::image:
             if (images_[block.image].empty()) {
                 visible.cells.push_back(CellLayout{.layout = make_alternative(block), .x = left});
@@ -771,11 +795,11 @@ private:
             }
             break;
         case BlockKind::diagram: {
-            const float scale = std::min(1.0F, (right - left) / visible.diagram->size().width);
-            visible.diagram->paint(target, brushes, D2D1::Point2F(left, top), scale,
-                                   D2D1::RectF(0.0F, 0.0F, viewport.width, viewport.height), {});
-            paint_picture_highlight(target, index,
-                                    D2D1::RectF(left, top, left + visible.diagram->size().width * scale, bottom), highlights);
+            const DiagramPicture& picture = *diagrams_[block.diagram];  // made by prepare()
+            const float scale = std::clamp((right - left) / picture.size().width, DiagramPicture::least_scale, 1.0F);
+            const auto x = static_cast<float>(viewport.x);
+            picture.paint(target, brushes, D2D1::Point2F(left, top), scale, D2D1::RectF(x, 0.0F, x + viewport.width, viewport.height),
+                          highlights, pieces_.empty() ? 0 : pieces_[first_piece(index)].start);
             break;
         }
         case BlockKind::paragraph: break;
@@ -914,7 +938,8 @@ private:
     std::vector<std::vector<float>> table_columns_;
     EmbeddedImages images_;
     std::vector<ComPtr<ID2D1Bitmap>> bitmaps_;
-    std::vector<DrawingSize> diagram_sizes_;  // known when they are measured
+    std::vector<std::shared_ptr<const DiagramPicture>> diagrams_;  // made when needed
+    float diagram_right_ = 0.0F;  // of the widest one so far, with the margin
     std::vector<std::size_t> image_blocks_;  // of each image
     std::vector<Change> changes_;            // since the last settle()
     std::chrono::milliseconds patience_ = patience;
