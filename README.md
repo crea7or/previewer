@@ -129,6 +129,30 @@ To see a preview without installing it:
 
 `preview_host` loads the DLL as Explorer does; run it without arguments for all options.
 
+## What is in this repository, and why
+
+Everything that Previewer is built and tested from is here. The build downloads nothing and reads no files from
+other folders; only Visual Studio and Windows are needed.
+
+| Folder | What it is | Why it is here |
+|---|---|---|
+| `src\` | The code of Previewer | [ARCHITECTURE.md](ARCHITECTURE.md) describes its parts |
+| `third_party\` | md4c, lunasvg, plutovg and bcdec: only the sources that the build needs | Everybody builds the same, checked versions. Some contain fixes that the originals do not have yet; [third_party/README.md](third_party/README.md) lists versions, licences and changes |
+| `tests\` | The automatic tests | They run with each build |
+| `tests\diagrams\` | PlantUML and Mermaid examples, written for this project | They use many statements at once: input for the fuzzer, and for looking at the pictures |
+| `samples\` | One file for each kind of preview | To try Previewer, and as input for the fuzzers |
+| `tools\preview_host.cpp` | Shows a preview without Explorer | For trying, pictures and the search for leaks |
+| `tools\draw_preview.cpp` | Draws whole previews into PNG files without a window | To compare the pictures of two versions; also works while the computer is locked |
+| `tools\markdown_speed.cpp` | Reads difficult Markdown in two sizes | Finds small files that would take very long |
+| `tools\fuzz\` | Four fuzzers: Markdown, diagrams, SVG, images | Previewer opens files that nobody has checked. The fuzzers try damaged files and look for memory errors, in the libraries too |
+| `scripts\` | Build, register, run the fuzzers | Each `.ps1` that is started by hand has a `.cmd` for a double-click |
+| `docs\` | Pictures for this page, and the architecture as a list of requirements | |
+
+    scripts\fuzz.cmd                 build the fuzzers and run them for a minute
+    scripts\fuzz.cmd -Seconds 3600   the same for an hour
+
+`draw_preview.exe` and `markdown_speed.exe` are in the build folder, `build\release\`; they are not installed.
+
 [ARCHITECTURE.md](ARCHITECTURE.md) shows how the program is built and how to add a format,
 [AGENTS.md](AGENTS.md) has the rules for changes.
 

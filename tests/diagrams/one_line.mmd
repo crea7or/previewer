@@ -1,0 +1,6 @@
+graph LR; A["Step [1]"] -->|yes| B{Enough?}; B -. maybe .-> C-1 & D((4)) ==> A
+subgraph s [Group]
+C-1 --- E
+end
+s --> D
+style A fill:#fff

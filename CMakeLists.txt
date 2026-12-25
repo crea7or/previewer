@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 project(previewer VERSION 0.1.0 LANGUAGES C CXX RC)
 
 option(PREVIEWER_ANALYZE "Run MSVC code analysis with the C++ Core Guidelines rules" OFF)
+option(PREVIEWER_FUZZ "Build the fuzzers with AddressSanitizer" OFF)
 
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Previewer needs MSVC targeting x64.")
@@ -17,7 +18,11 @@ add_link_options(/guard:cf /PDBALTPATH:%_PDB% $<$<CONFIG:RelWithDebInfo>:/OPT:RE
 
 # The release build is optimized as a whole when it is linked, and inlines more than the /Ob1 that CMake asks for.
 # No /arch: processors without AVX2 are supported. No /fp:fast: damaged files lead to infinite numbers, which are checked.
-set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON)
+if(PREVIEWER_FUZZ)
+    add_compile_options(/fsanitize=address /fsanitize=fuzzer)
+else()
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON)
+endif()
 foreach(language IN ITEMS C CXX)
     string(REPLACE "/Ob1" "/Ob3" CMAKE_${language}_FLAGS_RELWITHDEBINFO "${CMAKE_${language}_FLAGS_RELWITHDEBINFO}")
 endforeach()
@@ -149,6 +154,35 @@ target_link_libraries(previewer PRIVATE previewer_core ole32 advapi32 shell32 us
 add_executable(preview_host tools/preview_host.cpp)
 target_link_libraries(preview_host PRIVATE previewer_core ole32 user32 gdi32 shlwapi shell32 windowscodecs psapi advapi32)
 add_dependencies(preview_host previewer previewer_svg)
+
+# Tools for development, not installed.
+add_executable(draw_preview tools/draw_preview.cpp)
+target_link_libraries(draw_preview PRIVATE previewer_core ole32 windowscodecs)
+add_dependencies(draw_preview previewer_svg)
+add_executable(markdown_speed tools/markdown_speed.cpp)
+target_link_libraries(markdown_speed PRIVATE previewer_core)
+
+if(PREVIEWER_FUZZ)
+    add_custom_target(fuzzers)
+    get_filename_component(compiler_folder "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    foreach(name IN ITEMS markdown diagram svg image)
+        add_executable(fuzz_${name} tools/fuzz/fuzz_${name}.cpp)
+        target_include_directories(fuzz_${name} PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR})
+        target_link_libraries(fuzz_${name} PRIVATE previewer_options)
+        add_dependencies(fuzzers fuzz_${name})
+    endforeach()
+    target_link_libraries(fuzz_markdown PRIVATE previewer_core)
+    target_link_libraries(fuzz_diagram PRIVATE previewer_core)
+    target_sources(fuzz_svg PRIVATE src/worker/svg_guard.cpp)
+    target_link_libraries(fuzz_svg PRIVATE lunasvg)
+    target_sources(fuzz_image PRIVATE src/worker/image_decoder.cpp src/worker/web_image.cpp)
+    target_include_directories(fuzz_image SYSTEM PRIVATE third_party/bcdec third_party/lunasvg/plutovg/include)
+    target_compile_definitions(fuzz_image PRIVATE PLUTOVG_BUILD_STATIC)
+    target_link_libraries(fuzz_image PRIVATE lunasvg)
+    # The programs need the sanitizer of the compiler next to them.
+    add_custom_command(TARGET fuzzers POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${compiler_folder}/clang_rt.asan_dynamic-x86_64.dll" "${CMAKE_BINARY_DIR}")
+endif()
 
 include(CTest)
 set(test_areas core highlight document diagram picture program registration window random)

@@ -1,0 +1,32 @@
+@startuml
+!theme plain
+skinparam shadowing false
+box "Library" #LightYellow
+participant Desk
+participant Shelf
+end box
+participant Printer
+Desk -> Shelf : where is the atlas?
+Shelf -> Printer : print its place
+group Search [by title]
+  Shelf -> Archive : look for the card
+  loop 3 rooms
+     Shelf -> Desk: not here
+  end
+  Shelf -> Archive : close the drawer
+end
+ref over Shelf, Desk : lending rules
+...the next day...
+Desk -> Desk ++ : check the date
+Desk -> Desk ++ : count the days
+return 14
+return fine
+[-> Shelf: a reader returns it
+Shelf ->] : send a reminder
+note over Desk, Shelf
+Both keep
+a copy.
+end note
+Shelf <<-- Printer : done
+Shelf -\ Desk : ready
+@enduml

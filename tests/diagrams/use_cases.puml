@@ -1,0 +1,18 @@
+@startuml
+skinparam packageStyle rectangle
+skinparam actor {
+  BackgroundColor red
+}
+actor "Museum guest" as guest
+actor Guard as guard
+rectangle Museum {
+  usecase "See the paintings" as see
+  usecase "Buy a ticket" as buy
+  (Lock the doors) as lock
+}
+guest --> see
+guest --> buy
+guard --> lock
+see ..> buy : <<include>>
+note right of lock : only after\nsix o'clock
+@enduml

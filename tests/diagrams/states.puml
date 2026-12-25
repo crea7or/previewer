@@ -1,0 +1,19 @@
+@startuml
+left to right direction
+[*] --> Parked
+state Parked {
+  [*] --> Locked
+  Locked --> Open : key
+  Open --> Locked : key
+}
+state Charging as "Charging the battery" : takes an hour
+Parked --> Charging
+state full <<choice>>
+Charging --> full
+full --> Ready : [level > 90]
+full --> Waiting : [level <= 90]
+Ready : lights are green
+Ready : cable is free
+Waiting --> [*]
+Ready --> [*]
+@enduml

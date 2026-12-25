@@ -1,0 +1,7 @@
+stateDiagram-v2
+[*] --> Asleep
+Asleep --> Awake : alarm
+state Awake {
+[*] --> Coffee
+}
+Awake --> [*]

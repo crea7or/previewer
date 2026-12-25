@@ -1,0 +1,24 @@
+flowchart LR
+  subgraph kitchen [Kitchen]
+    direction TB
+    cook[Cook] --> fridge[(Fridge)]
+    cook --> oven[Oven]
+  end
+  subgraph house [Restaurant]
+    subgraph room [Dining room]
+      waiter{{Waiter}} --> t1[Table 1] & t2[Table 2]
+    end
+    subgraph back [Back office]
+      bills[(Bills)]
+      stock[(Stock)]
+    end
+    t1 --> bills
+    t2 --> bills
+    t1 -.->|wine| stock
+    t2 -.->|wine| stock
+  end
+  oven -->|dishes| waiter
+  cook <--> waiter
+  kitchen -.-> owner((Owner))
+  house --> owner
+  bills --> bills

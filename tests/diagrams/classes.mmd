@@ -1,0 +1,26 @@
+---
+title: Musical instruments
+---
+classDiagram
+    direction LR
+    note "Everything that makes a sound"
+    Instrument <|-- Violin
+    note for Violin "needs a bow\nand some rosin"
+    Instrument <|-- Drum
+    Instrument : +int year
+    Instrument : +String maker
+    Instrument: +play()
+    class Violin{
+        +String wood
+        +tune()
+    }
+    class Drum{
+        -int diameter
+        -tighten()
+    }
+    class Case~T~{
+        <<interface>>
+        +content() T
+    }
+    Player "1..*" --> "1" Orchestra : belongs to
+    Violin ..|> Portable

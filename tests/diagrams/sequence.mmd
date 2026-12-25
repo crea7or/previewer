@@ -1,0 +1,26 @@
+%%{init: {'theme':'forest'}}%%
+sequenceDiagram
+    autonumber
+    box Aqua Ship
+    participant Captain
+    participant E as Engine room
+    end
+    actor H as Harbour
+    Captain->>+E: Slow down
+    E->>+H: Request a berth
+    Note right of E: The tide is low,<br/>so this can<br/>take a while.
+    par radio
+      E-)H: position
+    and lights
+      H--xE: signal lost
+    end
+    rect rgb(200, 220, 255)
+    H-->>-E: Berth 7
+    E->>E: Set the speed
+    end
+    E-->>-Captain: Ready
+    create participant P as Pilot
+    H->>P: Go on board
+    destroy P
+    P-->>H: Finished
+    Note over Captain,H: Moored

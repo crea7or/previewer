@@ -1,0 +1,24 @@
+@startuml
+package "Weather station" {
+  Radio - [Sensor]
+  [Clock]
+}
+node "Office" {
+  Mail - [Report]
+  [Sensor] --> Mail
+}
+cloud {
+  [Forecast]
+}
+database "Records" {
+  folder "This year" {
+    [Daily values]
+  }
+  frame "Older" {
+    [Yearly values]
+  }
+}
+[Clock] --> [Forecast]
+[Forecast] --> [Daily values]
+[Daily values] --> [Yearly values]
+@enduml
